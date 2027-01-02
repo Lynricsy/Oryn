@@ -361,7 +361,7 @@ export function RailSeg<T extends string>({
 					key={o.id}
 					type="button"
 					aria-pressed={o.id === value}
-					className={`h-7 rounded-full px-2.5 font-medium text-xs transition-colors duration-150 ${o.id === value ? "bg-panel text-fg shadow-xs" : "text-muted hover:text-fg"}`}
+					className={`h-7 rounded-full px-2.5 font-medium text-xs transition-colors duration-150 ${o.id === value ? "bg-[var(--segment-on)] text-fg shadow-xs" : "text-muted hover:text-fg"}`}
 					onClick={() => onChange(o.id)}
 				>
 					{o.label}

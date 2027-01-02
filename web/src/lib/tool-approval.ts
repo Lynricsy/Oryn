@@ -107,6 +107,13 @@ function str(v: unknown): string | undefined {
 	return typeof v === "string" && v !== "" ? v : undefined;
 }
 
+/** 请求对应的那次工具调用；旧 Core 不带。 */
+export function callIdOf(req: ExtensionUiRequest): string | undefined {
+	return "toolCallId" in req && typeof req.toolCallId === "string"
+		? req.toolCallId
+		: undefined;
+}
+
 /** 通知里的一触作答问的是不是工具审批。 */
 export function isApprovalText(question: string): boolean {
 	return question.startsWith(HEAD);

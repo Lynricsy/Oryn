@@ -384,7 +384,7 @@ describe("task 卡片", () => {
 		);
 	}
 	const open = (c: HTMLElement) =>
-		act(() => c.querySelector<HTMLElement>(".tv-head")?.click());
+		act(() => c.querySelector<HTMLElement>(".sp-head")?.click());
 
 	it("后台子 agent 的行：时长取线程里的实时状态，另有工具与占用条", async () => {
 		deliver(progress("A", { durationMs: 30_000 }));

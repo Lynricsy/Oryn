@@ -279,6 +279,8 @@ export interface ToolRenderer {
 	outcome?(props: ToolRenderProps): "part" | "failed" | "ok" | null;
 	/** 为真时渲染器自己展示 partial，ToolView 不再输出文本尾巴。 */
 	livePartial?: boolean;
+	/** 输入段自己管限高（命令：切换按钮要留在裁切外面）。 */
+	clipsInput?: boolean;
 	/** 直出：有它时不出卡片外壳（头部 / 展开体）、不随批次开合，直接渲染它（视图）。 */
 	Inline?: ComponentType<ToolInlineProps>;
 }

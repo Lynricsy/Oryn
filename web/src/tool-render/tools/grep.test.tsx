@@ -72,7 +72,7 @@ describe("grep / glob 卡片", () => {
 		);
 		expect(heads).toEqual(["src/a.ts2 处", "src/b.ts1 处"]);
 		expect(container.querySelectorAll(".tv-cl-row--hit")).toHaveLength(3);
-		expect(container.querySelector(".tv-meta .tv-meta-warn")?.textContent).toBe(
+		expect(container.querySelector(".sp-read .tv-meta-warn")?.textContent).toBe(
 			"已截断",
 		);
 	});

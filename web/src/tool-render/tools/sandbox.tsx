@@ -219,7 +219,7 @@ function Result({ name, result, partial }: ToolRenderProps): ReactNode {
 				live !== null ? { content: [{ type: "text", text: live }] } : result
 			}
 			maxLines={exec ? 16 : 10}
-			variant={exec ? "code" : "plain"}
+			variant={exec ? "log" : "plain"}
 		/>
 	);
 }

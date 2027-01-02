@@ -5,7 +5,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
 const WORK = "T-0193a1b2-0000-7000-8000-00000000a001";
-const HEADS = ".tv-head, .group\\/think";
+const HEADS = ".sp-head";
+const TOOL = ".sp-head:not([data-kind=think])";
+const THINK = ".sp-head[data-kind=think]";
 
 // WebKit 在 CI 上全靠软件绘制，2 倍屏一帧要两三百毫秒，开合途中只量得到一两帧
 test.use({ deviceScaleFactor: 1 });
@@ -219,7 +221,7 @@ async function steps(page: Page) {
 		.locator("[data-fold-key] button[aria-expanded=false]")
 		.last()
 		.click();
-	await expect(transcript(page).locator(".tv-head")).toHaveCount(5);
+	await expect(transcript(page).locator(TOOL)).toHaveCount(5);
 	await installProbe(page);
 }
 
@@ -235,8 +237,8 @@ for (const [name, at, from, to] of [
 	["贴着底", "end", 0, 99],
 ] as const)
 	for (const [what, kind] of [
-		["工具卡", ".tv-head"],
-		["思考", ".group\\/think"],
+		["工具卡", TOOL],
+		["思考", THINK],
 	] as const)
 		test(`${name}点开、收起${what}：点的那一行不动，下面的不回头`, async ({
 			page,
@@ -268,6 +270,8 @@ test("紧挨着的几张连着收：最上面那张不动，后面的只往上�
 		const { heads, place, record, wait } = window.fold;
 		const four = heads().slice(0, 4);
 		for (const el of four) {
+			// 改文件的默认就开着
+			if (el.getAttribute("aria-expanded") === "true") continue;
 			el.click();
 			await wait(350);
 		}
@@ -313,7 +317,7 @@ test("收到一半又点开：从当前的样子接着走，点的那一行不�
 	await steps(page);
 	const got = await page.evaluate(async () => {
 		const { heads, place, record, wait } = window.fold;
-		const el = heads().findLast((x) => x.matches(".tv-head")) as HTMLElement;
+		const el = heads().findLast((x) => x.matches(".sp-head")) as HTMLElement;
 		el.click();
 		await wait(400);
 		await place(el, "end");
@@ -419,7 +423,7 @@ test("收起途中状态行正好撤走：点的那一行也不动", async ({ pa
 	const got = await page.evaluate(async () => {
 		const { heads, place, record } = window.fold;
 		const el = heads().findLast((x) =>
-			x.matches(".group\\/think"),
+			x.matches(".sp-head[data-kind=think]"),
 		) as HTMLElement;
 		const line = () => document.querySelector("[data-status-line]");
 		el.click();
@@ -491,7 +495,7 @@ test("自己点着收起思考，收完以后状态行才撤走：底下还有�
 	await expect(page.locator('[data-status="working"]')).toBeVisible();
 	await turn("idle", answer("两处都已调整。"));
 	await expect(page.locator('[data-status="done"]')).toBeVisible();
-	const head = transcript(page).locator(".group\\/think").last();
+	const head = transcript(page).locator(THINK).last();
 	await expect(head).toHaveAttribute("aria-expanded", "false");
 	await page.waitForTimeout(600);
 	await head.click();
@@ -522,7 +526,7 @@ test("自己点着收起思考，收完以后状态行才撤走：底下还有�
 	const got = await page.evaluate(async () => {
 		const { heads, list, record, wait } = window.fold;
 		const el = heads().findLast((x) =>
-			x.matches(".group\\/think"),
+			x.matches(".sp-head[data-kind=think]"),
 		) as HTMLElement;
 		const top = () => [el.getBoundingClientRect().top];
 		const line = () => document.querySelector("[data-status-line]") !== null;
@@ -611,7 +615,7 @@ test("思考还没收完，这一轮就停下了：答复照样贴着底，「�
 	});
 });
 
-test("跑着时点开一段：后面的思考自己收起、再来几屏，点开的不被推走", async ({
+test("跑着时点开一步：后面的思考自己收起、再来几屏，点开的不被推走", async ({
 	page,
 }) => {
 	await installProbe(page);
@@ -621,19 +625,21 @@ test("跑着时点开一段：后面的思考自己收起、再来几屏，点�
 		const line = () =>
 			[
 				...list.querySelectorAll<HTMLElement>(
-					"[data-fold-key] .group\\/seg[aria-expanded=false]",
+					".sp-head:not([data-kind=think])[aria-expanded=false]",
 				),
 			].at(-1);
-		// 正贴着底、有一段思考开着时点：它随后自己收起，跟随就在那时错误地接上。
+		// 正跟着底、有一段思考开着时点：它随后自己收起，跟随就在那时错误地接上。
+		// 慢机器上一直在往底下滑、难得正好到底，滑到半路点也一样不该动。
 		// 在页面里等、等到就点：隔一趟再来取，这一行可能已经换掉了
 		const ready = () =>
-			list.scrollHeight - list.scrollTop - list.clientHeight <= 40 &&
-			list.querySelector(".group\\/think[aria-expanded=true]");
+			list.scrollHeight - list.scrollTop - list.clientHeight <
+				list.clientHeight / 2 &&
+			list.querySelector(".sp-head[data-kind=think][data-state=run]");
 		const end = performance.now() + 20_000;
 		while (!(line() && ready()) && performance.now() < end)
 			await new Promise(requestAnimationFrame);
 		const at = line();
-		if (!at || !ready()) throw new Error("没等到贴着底、思考开着");
+		if (!at || !ready()) throw new Error("没等到跟着底、思考开着");
 		const from = list.scrollHeight;
 		const frames = await record(
 			() => [at.getBoundingClientRect().top],
@@ -689,9 +695,8 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 	const box = page.getByRole("textbox").first();
 	await box.click();
 	/** 最后一条底下到输入框托盘顶边还空多少 */
-	const gap = async () => {
-		await page.waitForTimeout(500);
-		return page.evaluate(() => {
+	const gap = () =>
+		page.evaluate(() => {
 			const row = [
 				...document.querySelectorAll("[data-testid=transcript] [data-index]"),
 			].at(-1);
@@ -701,20 +706,28 @@ test("手机上一行行删草稿：对话照常贴着输入框，不一行行�
 				dock.getBoundingClientRect().top - row.getBoundingClientRect().bottom,
 			);
 		});
-	};
 	await box.fill(lines.join("\n"));
-	const full = await gap();
-	const left: number[] = [];
+	// 慢机器上对话要好一会儿才从输入框底下让出来：让开了、连着两次一样才算停稳
+	let full = Number.NaN;
+	await expect
+		.poll(
+			async () => {
+				const was = full;
+				full = await gap();
+				return full > 0 && full === was;
+			},
+			{ intervals: [300] },
+		)
+		.toBe(true);
 	for (let n = lines.length - 1; n > 0; n--) {
 		await box.fill(lines.slice(0, n).join("\n"));
-		left.push((await gap()) - full);
+		await expect.poll(gap, { message: `删到 ${n} 行` }).toBe(full);
 	}
-	expect(left).toEqual([0, 0, 0, 0, 0]);
 });
 
 for (const [what, kind] of [
-	["工具卡", ".tv-head"],
-	["思考", ".group\\/think"],
+	["工具卡", TOOL],
+	["思考", THINK],
 ] as const)
 	test(`减少动态效果时直接切换，贴着底的每一行${what}都不动`, async ({
 		page,
@@ -722,7 +735,11 @@ for (const [what, kind] of [
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		await steps(page);
 		const shots = await page.evaluate(async (kind) => {
-			const { heads, place, toggle } = window.fold;
+			const { heads, place, toggle, wait } = window.fold;
+			// 改文件的默认开着，很高：先合上，贴着底时才看得到好几行
+			for (const el of heads())
+				if (el.getAttribute("aria-expanded") === "true") el.click();
+			await wait(100);
 			const out: Shot[] = [];
 			for (const el of heads().filter((x) => x.matches(kind)))
 				for (let i = 0; i < 2; i++)

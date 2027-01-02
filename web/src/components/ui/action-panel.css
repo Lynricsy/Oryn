@@ -1,4 +1,4 @@
-/* ---------- 手机上浮起来的弹窗（Dialog 的 float） ---------- */
+/* ---------- 操作面板的底座（Dialog 的 panel）；怎么浮着、圆角多大见 float-box.css ---------- */
 .float-sheet,
 .act {
 	--act-base: var(--panel);
@@ -14,30 +14,9 @@
 	--act-press: color-mix(in oklab, var(--text) 10%, transparent);
 }
 .float-sheet {
-	/* 底部横条（安全区不超过 40）：弹窗照样离屏幕底 8，里面让开；安卓三个键更高，整个弹窗抬到按键栏上面 */
-	--lift: clamp(0px, (var(--safe-bottom) - 40px) * 999, var(--safe-bottom));
-	width: calc(100% - 16px);
-	margin-bottom: calc(max(var(--lift), var(--kb-inset, 0px)) + 8px);
-	max-height: min(
-		88%,
-		100% -
-		var(--safe-top) -
-		16px -
-		max(var(--lift), var(--kb-inset, 0px))
-	);
 	overflow: hidden;
 	color: var(--text);
 	background: color-mix(in oklab, var(--bg) 82%, var(--panel));
-	/* 屏幕圆角由 lib/device-corners.ts 换算；拿不到时和电脑弹窗一样 */
-	border-radius: var(--float-r, var(--r-xl));
-	corner-shape: var(--float-shape, superellipse(1.6));
-	transition:
-		transform 0.3s cubic-bezier(0.22, 0.9, 0.3, 1),
-		opacity 0.12s;
-	@starting-style {
-		transform: translateY(40px);
-		opacity: 0;
-	}
 }
 [data-theme="dark"] .float-sheet {
 	background: oklch(0.205 0.012 230);
@@ -46,7 +25,7 @@
 	.float-sheet {
 		width: min(600px, 100% - 130px);
 		margin-bottom: 0;
-		max-height: calc(100% - 16px - var(--kb-inset, 0px));
+		max-height: calc(100% - 16px);
 		border-radius: var(--r-xl);
 		corner-shape: superellipse(1.6);
 		@starting-style {
@@ -54,9 +33,6 @@
 			opacity: 0;
 		}
 	}
-}
-[data-ghost] {
-	pointer-events: none;
 }
 .fs-bar {
 	position: relative;
@@ -78,27 +54,6 @@
 	min-height: 32px;
 	align-items: center;
 	gap: 10px;
-	touch-action: none;
-}
-.fs-grab {
-	position: absolute;
-	inset: 0 60px auto;
-	height: 20px;
-	display: grid;
-	place-items: center;
-}
-.fs-grab::after {
-	content: "";
-	width: 36px;
-	height: 5px;
-	border-radius: 9px;
-	corner-shape: round;
-	background: color-mix(in oklab, var(--text) 20%, transparent);
-}
-@media (min-width: 640px) {
-	.fs-grab {
-		display: none;
-	}
 }
 /* 标题左边的头像或图标：图片自己是圆是方就是圆是方，没有底的图标垫一块 */
 .fs-pic {
@@ -147,7 +102,7 @@
 	background: color-mix(in oklab, var(--text) 14%, transparent);
 }
 .float-sheet [data-card-scroll] {
-	padding: 1px 14px max(14px, min(var(--safe-bottom), 40px) - 8px);
+	padding: 1px 14px max(14px, var(--float-foot, 14px) - 2px);
 	scrollbar-width: none;
 }
 @media (min-width: 640px) {

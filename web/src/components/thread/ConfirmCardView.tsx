@@ -17,7 +17,8 @@ import {
 	formatDateTime,
 	formatShortDateTime,
 } from "../../lib/format";
-import { DiffBlock, ShowAllLines, useLiveNow } from "../../tool-render/parts";
+import { ShowAllLines } from "../../tool-render/all-lines";
+import { DiffBlock, useLiveNow } from "../../tool-render/parts";
 import "../../tool-render/tool-render.css";
 import { languageFromPath } from "../../tool-render/util";
 import { InfoTip } from "../ui/InfoTip";

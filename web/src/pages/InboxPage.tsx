@@ -49,9 +49,9 @@ import {
 	EmptyState,
 	IconButton,
 	ThreadStateIcon,
-	tabClass,
 } from "../components/ui/primitives";
 import { LoadError, Skeleton } from "../components/ui/QueryState";
+import { segmentClass } from "../components/ui/Segmented";
 import { diskLowTitle } from "../lib/attention";
 import { workThreadPath } from "../lib/bots";
 import { useContextTarget } from "../lib/context-menu/registry";
@@ -481,7 +481,7 @@ export function InboxPage(): ReactNode {
 					data-group-by={o}
 					aria-pressed={groupBy === o}
 					onClick={() => pick(o)}
-					className={`${tabClass(groupBy === o)} h-6 ${groupBy === o ? "bg-panel shadow-xs" : ""}`}
+					className={segmentClass(groupBy === o)}
 				>
 					{groupLabel(o)}
 				</button>

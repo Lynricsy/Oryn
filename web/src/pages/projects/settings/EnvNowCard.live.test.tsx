@@ -1,17 +1,16 @@
 /**
- * 「快照与预热」卡的实时更新（M11a 审查第 3 条）：卡片保持挂载时，后台快照 building→ready、池 orb warming→idle→离池
- * 都要自动反映到行与「清除快照」按钮上；刷新由 orb 推送驱动（短窗口合并），在建 / 预热时另有 30s 兜底，
+ * 「现在」卡的实时更新（M11a 审查第 3 条）：卡片保持挂载时，后台快照 building→ready、池 orb warming→idle→离池
+ * 都要自动反映到行、格子与清除快照的菜单上；刷新由 orb 推送驱动（短窗口合并），在建 / 预热时另有 30s 兜底，
  * 不逐次渲染重复 GET，卸载后停止。全程假时钟，推送经 `acceptOrbPush`（与 WS `orb` 消息同一入口）。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Orb, Project, Schemas } from "../../api/client";
-import { SNAPSHOT_POLL_MS } from "../../api/queries";
-import i18n from "../../i18n";
-import { formatRelative } from "../../lib/format";
-import { acceptOrbPush, indexStore } from "../../state/stores";
-import { AccelCard, PUSH_REFRESH_WINDOW_MS } from "./ProjectAccel";
+import type { Orb, Project, Schemas } from "../../../api/client";
+import { SNAPSHOT_POLL_MS } from "../../../api/queries";
+import { formatRelative } from "../../../lib/format";
+import { acceptOrbPush, indexStore } from "../../../state/stores";
+import { EnvNowCard, PUSH_REFRESH_WINDOW_MS } from "./EnvNowCard";
 
 const PROJECT: Project = {
 	id: "prj_live",
@@ -80,12 +79,14 @@ const push = (over: Partial<Orb>) =>
 		acceptOrbPush({ ...POOL_ORB, ...over });
 	});
 
-const card = () => screen.getByTestId("project-accel");
-const snapRow = () =>
-	card().querySelector('[data-snapshot="snap-1"]') as HTMLElement;
-const poolRow = () => card().querySelector(`[data-pool-orb="${POOL_ORB.id}"]`);
+const rowOf = (type: string) =>
+	screen
+		.getByTestId("env-now")
+		.querySelector(`[data-env-row="prov_1/${type}"]`) as HTMLElement;
+const snapRow = () => rowOf("large");
+const pool = () => screen.getByTestId("env-pool");
 const clearButton = () =>
-	screen.queryByRole("button", { name: i18n.t("accel.clear") });
+	screen.queryByRole("button", { name: "快照的更多操作" });
 
 function mount() {
 	const client = new QueryClient({
@@ -93,7 +94,7 @@ function mount() {
 	});
 	const ui = () => (
 		<QueryClientProvider client={client}>
-			<AccelCard project={PROJECT} />
+			<EnvNowCard project={PROJECT} setup={undefined} />
 		</QueryClientProvider>
 	);
 	const r = render(ui());
@@ -124,13 +125,13 @@ afterEach(() => {
 	indexStore.setState({ orbs: {} });
 });
 
-describe("AccelCard 实时更新", () => {
+describe("EnvNowCard 实时更新", () => {
 	it("后台快照 building→ready、池 orb warming→idle→离池：行与清除按钮随推送更新，GET 不随渲染重复", async () => {
 		const { rerenderSame } = mount();
 		await tick();
-		expect(snapRow()).toHaveTextContent(i18n.t("accel.state.building"));
+		expect(snapRow()).toHaveTextContent("在做");
 		expect(clearButton()).toBeNull();
-		expect(poolRow()).toHaveTextContent(i18n.t("accel.pool.warming"));
+		expect(pool()).toHaveTextContent("1 台在启动");
 		expect([snapGets(), orbGets()]).toEqual([1, 1]);
 
 		// 反复渲染不触发请求
@@ -144,16 +145,16 @@ describe("AccelCard 实时更新", () => {
 		push({});
 		await tick(PUSH_REFRESH_WINDOW_MS);
 		expect(snapGets()).toBe(2);
-		expect(snapRow()).toHaveTextContent(i18n.t("accel.state.ready"));
+		expect(snapRow()).toHaveTextContent("能直接启动");
 		expect(clearButton()).not.toBeNull();
 
 		// 预热完成：warming → idle（同时 ready），池行直接取推送
 		push({ state: "ready", stateChangedAt: 200, pool: "idle" });
-		expect(poolRow()).toHaveTextContent(i18n.t("accel.pool.idle"));
+		expect(pool()).toHaveTextContent("1 台");
 		await tick(PUSH_REFRESH_WINDOW_MS);
 		expect(snapGets()).toBe(3);
 
-		// 被认领后离池（状态不变，只有池变化）：行消失，显示「待补位」
+		// 被认领后离池（状态不变，只有池变化）：格子回到 0 台、还没补上
 		const claimed: Partial<Orb> = {
 			state: "ready",
 			stateChangedAt: 200,
@@ -161,10 +162,7 @@ describe("AccelCard 实时更新", () => {
 			threadIds: ["T-1"],
 		};
 		push(claimed);
-		expect(poolRow()).toBeNull();
-		expect(screen.getByTestId("pool-empty")).toHaveTextContent(
-			i18n.t("accel.pool.pending"),
-		);
+		expect(pool()).toHaveTextContent("0 台还没补上");
 		await tick(PUSH_REFRESH_WINDOW_MS);
 		expect(snapGets()).toBe(4);
 
@@ -186,7 +184,7 @@ describe("AccelCard 实时更新", () => {
 		snapshots = [snap("ready")];
 		await tick(SNAPSHOT_POLL_MS);
 		expect(snapGets()).toBe(3);
-		expect(snapRow()).toHaveTextContent(i18n.t("accel.state.ready"));
+		expect(snapRow()).toHaveTextContent("能直接启动");
 		expect(clearButton()).not.toBeNull();
 		await tick(SNAPSHOT_POLL_MS * 3);
 		expect(snapGets()).toBe(3);
@@ -203,7 +201,7 @@ describe("AccelCard 实时更新", () => {
 	});
 });
 
-describe("AccelCard 预构建（M35）", () => {
+describe("EnvNowCard 预构建（M35）", () => {
 	const MIN = 60_000;
 	const pb = (
 		type: string,
@@ -216,69 +214,36 @@ describe("AccelCard 预构建（M35）", () => {
 		state,
 		...over,
 	});
-	const prebuildRow = (type: string) =>
-		card().querySelector(`[data-prebuild="prov_1/${type}"]`) as HTMLElement;
-
-	it("各状态显示对应文案、目标提交、下次开建与最近错误；构建 orb 不列在预热 orb 里", async () => {
-		snapshots = [snap("ready")];
+	it("和快照合成一行：下次什么时候更新、没做成的原因；构建 orb 不算预热", async () => {
 		const now = Date.now();
+		snapshots = [
+			{ ...snap("ready"), id: "s-m", type: "medium" },
+			{ ...snap("ready"), id: "s-d", type: "dind" },
+		];
 		prebuilds = [
-			pb("small", "idle", { targetCommit: "1111111aaaaaaa" }),
-			pb("medium", "waiting", {
-				targetCommit: "2222222bbbbbbb",
-				nextAt: now + 10 * MIN,
-			}),
-			pb("large", "building", {
-				targetCommit: "3333333ccccccc",
-				orbId: "orb-build",
-				startedAt: now - MIN,
-			}),
+			pb("small", "idle"),
+			pb("medium", "waiting", { nextAt: now + 10 * MIN }),
+			pb("large", "building", { orbId: "orb-build", startedAt: now - MIN }),
 			pb("dind", "backoff", {
-				targetCommit: "4444444ddddddd",
 				nextAt: now + 30 * MIN,
 				lastError: "setup exited with status 1",
 			}),
 		];
-		const buildOrb: Orb = {
-			...POOL_ORB,
-			id: "orb-build",
-			type: "large",
-			pool: "prebuild",
-		};
-		orbs = [POOL_ORB, buildOrb];
+		orbs = [{ ...POOL_ORB, id: "orb-build", type: "large", pool: "prebuild" }];
 		mount();
 		await tick();
-
-		for (const [type, state, commit] of [
-			["small", "idle", "1111111"],
-			["medium", "waiting", "2222222"],
-			["large", "building", "3333333"],
-			["dind", "backoff", "4444444"],
-		] as const) {
-			const row = prebuildRow(type);
-			expect(row).toHaveTextContent(i18n.t(`accel.prebuild.state.${state}`));
-			expect(row).toHaveTextContent(commit);
-			expect(row).not.toHaveTextContent(`${commit}a`);
-		}
-		expect(prebuildRow("medium")).toHaveTextContent(
-			formatRelative(now + 10 * MIN, now),
+		expect(rowOf("small")).toHaveTextContent("要跑初始化");
+		expect(rowOf("medium")).toHaveTextContent("能直接启动");
+		expect(rowOf("medium")).toHaveTextContent(
+			`${formatRelative(now + 10 * MIN, now)}更新`,
 		);
-		expect(prebuildRow("dind")).toHaveTextContent("setup exited with status 1");
-
-		expect(poolRow()).not.toBeNull();
-		expect(card().querySelector(`[data-pool-orb="${buildOrb.id}"]`)).toBeNull();
-	});
-
-	it("没有预构建记录时不显示该小节；只剩构建 orb 时预热列表为空", async () => {
-		snapshots = [];
-		orbs = [{ ...POOL_ORB, pool: "prebuild" }];
-		mount();
-		await tick();
-		expect(screen.queryByTestId("prebuild-list")).toBeNull();
-		expect(poolRow()).toBeNull();
-		expect(screen.getByTestId("pool-empty")).toHaveTextContent(
-			i18n.t("accel.pool.pending"),
+		expect(rowOf("large")).toHaveTextContent("在做");
+		expect(rowOf("dind")).toHaveTextContent("能直接启动");
+		expect(rowOf("dind")).toHaveTextContent("重试");
+		expect(rowOf("dind")).toHaveTextContent(
+			"更新没成：setup exited with status 1",
 		);
+		expect(pool()).toHaveTextContent("0 台还没补上");
 	});
 
 	it("预构建在等或在建时兜底刷新，回到 idle 即停", async () => {
@@ -293,15 +258,11 @@ describe("AccelCard 预构建（M35）", () => {
 		prebuilds = [pb("large", "building", { orbId: "orb-build" })];
 		await tick(SNAPSHOT_POLL_MS);
 		expect(snapGets()).toBe(2);
-		expect(prebuildRow("large")).toHaveTextContent(
-			i18n.t("accel.prebuild.state.building"),
-		);
+		expect(rowOf("large")).toHaveTextContent("在更新");
 		prebuilds = [pb("large", "idle")];
 		await tick(SNAPSHOT_POLL_MS);
 		expect(snapGets()).toBe(3);
-		expect(prebuildRow("large")).toHaveTextContent(
-			i18n.t("accel.prebuild.state.idle"),
-		);
+		expect(rowOf("large")).not.toHaveTextContent("在更新");
 		await tick(SNAPSHOT_POLL_MS * 3);
 		expect(snapGets()).toBe(3);
 	});
