@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import type { Project } from "../../../api/client";
 import { qk, useBrowserProfiles } from "../../../api/queries";
 import { FieldConflicts } from "../../../components/settings/FieldConflicts";
-import { SaveBar } from "../../../components/settings/SaveBar";
+import { SAVE_BAR_ROOM, SaveBar } from "../../../components/settings/SaveBar";
 import { useAsync } from "../../../components/settings/useAsync";
 import {
 	changedFields,
@@ -71,6 +71,7 @@ export function ProjectSectionForm({
 	return (
 		<form
 			data-draft-kept=""
+			className={SAVE_BAR_ROOM}
 			onSubmit={(e) => {
 				e.preventDefault();
 				if (!dirty || blocked || save.busy || form.conflicts.length > 0) return;

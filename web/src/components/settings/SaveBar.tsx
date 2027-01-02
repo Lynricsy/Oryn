@@ -2,12 +2,16 @@
  * 保存条：表单改过才从卡底浮出来，写明改了哪几项；卡比窗口长时贴着窗口底边（手机弹出键盘时贴着键盘）。
  * 放在 `<form>` 里、作为卡内最后一块；「保存」是提交按钮。没存成时不收，原因写在条里。
  */
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { usePresence } from "../../lib/presence";
 import { Button, ErrorText } from "../ui/primitives";
 
 const LEAVE_MS = 180;
+
+/** 加在有保存条的 `<form>` 上：里面的控件滚进视野时，底下给保存条（和手机键盘）留出位置。 */
+export const SAVE_BAR_ROOM =
+	"[&_:is(input,textarea,button)]:scroll-mb-[calc(5.5rem+var(--kb-inset))]";
 
 export function SaveBar({
 	open,
@@ -34,9 +38,25 @@ export function SaveBar({
 	// 收起的那一下仍写着刚才的几项，不先变空
 	const last = useRef(changes);
 	if (open) last.current = changes;
+	const bar = useRef<HTMLDivElement>(null);
+	// 浮出来时可能盖住正在写的那个框：让到条的上面（让多少见 `SAVE_BAR_ROOM`）
+	useEffect(() => {
+		if (!open) return;
+		const timer = setTimeout(() => {
+			const at = document.activeElement;
+			if (
+				at &&
+				at !== document.body &&
+				bar.current?.closest("form")?.contains(at)
+			)
+				at.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		}, LEAVE_MS);
+		return () => clearTimeout(timer);
+	}, [open]);
 	if (!mounted) return null;
 	return (
 		<div
+			ref={bar}
 			data-testid="save-bar"
 			inert={!open}
 			className={`sticky bottom-[var(--kb-inset)] z-10 -mx-3 -mb-3 grid transition-[grid-template-rows,opacity,translate] duration-180 ease-out motion-reduce:transition-none ${shown ? "grid-rows-[1fr]" : "translate-y-2 grid-rows-[0fr] opacity-0"}`}

@@ -1,6 +1,6 @@
 /**
  * 项目设置的保存条：卡比窗口长时，在上面改一项，条贴着窗口底边就看得到；还原后收起、不留空档。
- * 位置、贴边与收放过程 jsdom 测不出来。
+ * 在窗口底边的框里打字时，条浮出来不盖住它。位置、贴边与收放过程 jsdom 测不出来。
  */
 import { expect, test } from "@playwright/test";
 
@@ -38,4 +38,33 @@ test("在长卡上面改一项：保存条整条露在窗口里，还原后卡�
 	expect(await card.evaluate((e) => e.getBoundingClientRect().height)).toBe(
 		before,
 	);
+});
+
+test("在窗口底边的脚本框里打字：保存条浮出来，不盖住正在写的框", async ({
+	page,
+}) => {
+	await page.goto(ENV);
+	const box = page.getByLabel("初始化脚本");
+	await expect(box).toBeVisible();
+	await expect(page.getByTestId("env-snapshots")).toContainText("份");
+	await expect(page.getByText(/存着 \d+ 份/)).toBeVisible();
+	await box.evaluate((e) => {
+		(e as HTMLElement).focus({ preventScroll: true });
+		let s = e.parentElement;
+		while (s && !/auto|scroll/.test(getComputedStyle(s).overflowY))
+			s = s.parentElement;
+		// 框的底边正好贴着窗口底边
+		s?.scrollBy(0, e.getBoundingClientRect().bottom - innerHeight + 2);
+	});
+	await page.keyboard.type("x");
+	const bar = page.getByTestId("save-bar");
+	await expect(bar).toBeVisible();
+	await expect
+		.poll(async () => {
+			const b = await bar.getByRole("button", { name: "保存" }).boundingBox();
+			const r = await box.boundingBox();
+			return !!b && !!r && r.y + r.height <= b.y;
+		})
+		.toBe(true);
+	await expect(box).toBeFocused();
 });
