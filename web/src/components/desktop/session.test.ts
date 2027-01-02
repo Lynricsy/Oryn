@@ -4,6 +4,7 @@
  * noVNC 用假 RFB 替换。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FINISH_MS, Typer } from "./typer";
 
 const rfbs: FakeRfb[] = [];
 
@@ -18,6 +19,9 @@ class FakeRfb extends EventTarget {
 	compressionLevel = 2;
 	// noVNC 内部字段：pointer 直接发消息用
 	_sock = { sock: true };
+	_keyboard = { _keyDownList: { ControlLeft: 0xffe3 }, onkeyevent: vi.fn() };
+	_mouseButtonMask = 0;
+	_sendMouse = vi.fn();
 	_clipboardServerCapabilitiesActions = { [1 << 28]: true };
 	static messages = {
 		pointerEvent: vi.fn(),
@@ -117,6 +121,16 @@ async function connected() {
 	return { ...h, rfb, ws: FakeSocket.instances[0] as FakeSocket };
 }
 
+function blockedTyper(log: string[]) {
+	return new Typer({
+		key: vi.fn(),
+		offer: () => new Promise<void>(() => {}),
+		restore: () => log.push("restore"),
+		clipboard: () => "原文",
+		terminal: () => false,
+	});
+}
+
 describe("openDesktopSession", () => {
 	it("先取票据，WebSocket 地址带票据（同源、按页面协议），交给 RFB 并设为二进制", async () => {
 		const { target, onStatus, rfb, ws } = await connected();
@@ -214,6 +228,79 @@ describe("openDesktopSession", () => {
 		expect(s.paste("不应发送")).toBe(false);
 		expect(ws.send).toHaveBeenCalledTimes(3);
 	});
+
+	it("等待归还最多一秒：移动直通，点击、松 Ctrl 和回车按顺序排在粘贴之后", async () => {
+		const { s, rfb } = await connected();
+		rfb.dispatchEvent(new CustomEvent("connect"));
+		const log: string[] = [];
+		const typer = blockedTyper(log);
+		const keyboard = rfb._keyboard;
+		keyboard.onkeyevent.mockImplementation((_sym, code, down) =>
+			log.push(`${code}:${down}`),
+		);
+		rfb._sendMouse.mockImplementation((_x, _y, mask) =>
+			log.push(`mouse:${mask}`),
+		);
+		const direct = keyboard.onkeyevent;
+		vi.useFakeTimers();
+		try {
+			typer.text("字");
+			typer.paste(() => log.push("paste"), s.pauseInput);
+			rfb._sendMouse(1, 1, 0);
+			keyboard.onkeyevent(0xffe3, "ControlLeft", false);
+			keyboard.onkeyevent(0xff0d, "Enter", true);
+			keyboard.onkeyevent(0xff0d, "Enter", false);
+			rfb._sendMouse(2, 2, 1);
+			rfb._sendMouse(2, 2, 0);
+			await vi.advanceTimersByTimeAsync(FINISH_MS - 1);
+			expect(log).toEqual(["mouse:0"]);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(log).toEqual(["mouse:0", "restore", "paste"]);
+			await vi.advanceTimersByTimeAsync(80);
+			expect(log).toEqual([
+				"mouse:0",
+				"restore",
+				"paste",
+				"ControlLeft:false",
+				"Enter:true",
+				"Enter:false",
+				"mouse:1",
+				"mouse:0",
+			]);
+			expect(keyboard.onkeyevent).toBe(direct);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["stop", "cut", "cancelPaste"] as const)(
+		"取消等待 %s：丢弃粘贴、按键和点击，松开远端的 Ctrl",
+		async (cancel) => {
+			const { s, rfb } = await connected();
+			rfb.dispatchEvent(new CustomEvent("connect"));
+			const log: string[] = [];
+			const typer = blockedTyper(log);
+			const direct = rfb._keyboard.onkeyevent;
+			const mouse = rfb._sendMouse;
+			vi.useFakeTimers();
+			try {
+				typer.text("字");
+				typer.paste(() => log.push("paste"), s.pauseInput);
+				rfb._keyboard.onkeyevent(0xff0d, "Enter", true);
+				rfb._sendMouse(2, 2, 1);
+				typer[cancel]();
+				await vi.advanceTimersByTimeAsync(FINISH_MS);
+				expect(log).not.toContain("paste");
+				expect(mouse).not.toHaveBeenCalled();
+				expect(direct.mock.calls).toEqual([
+					[0xffe3, "ControlLeft", false, null, null],
+				]);
+				expect(rfb._keyboard.onkeyevent).toBe(direct);
+			} finally {
+				vi.useRealTimers();
+			}
+		},
+	);
 
 	it("paste / sendKey 透传；只读时不发键", async () => {
 		const { s, rfb } = await connected();

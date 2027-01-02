@@ -13,10 +13,12 @@ import { api, unwrap } from "../../api/client";
 import { MAIN_SCREEN, screenDesktop } from "../../lib/desktop-screens";
 import { indexStore } from "../../state/stores";
 import type { DesktopScale } from "../../state/ui";
+import type { PauseInput } from "./typer";
 
 export type DesktopStatus = "connecting" | "connected" | "closed";
 
 export interface DesktopSession {
+	pauseInput?: PauseInput;
 	setViewOnly(v: boolean): void;
 	setScale(mode: DesktopScale): void;
 	/**
@@ -57,6 +59,19 @@ function fitsClipboardFrame(text: string, prefix: string) {
 
 /** noVNC 1.7 的内部字段；版本锁在 1.7.0。 */
 interface RfbInside {
+	_keyboard: {
+		_keyDownList: Record<string, number>;
+		onkeyevent: (
+			sym: number,
+			code: string,
+			down: boolean,
+			numLock: boolean | null,
+			capsLock: boolean | null,
+		) => void;
+	};
+	_mouseButtonMask: number;
+	_mousePos: { x: number; y: number };
+	_sendMouse(x: number, y: number, mask: number): void;
 	_sock: object;
 	_clipboardServerCapabilitiesActions?: Record<number, boolean>;
 }
@@ -154,6 +169,7 @@ export function openDesktopSession(
 	emit("connecting");
 	let ws: WebSocket | undefined;
 	let managed = false;
+	let deferPointer: ((x: number, y: number, mask: number) => void) | undefined;
 	void (async () => {
 		try {
 			const { ticket } = await unwrap(api.POST("/api/v1/ws-ticket"));
@@ -228,8 +244,39 @@ export function openDesktopSession(
 			scale = mode;
 			if (rfb) applyScale(rfb, mode);
 		},
+		pauseInput(enqueue) {
+			const r = rfb as unknown as RfbInside;
+			const keyboard = r._keyboard;
+			const held = Object.entries(keyboard._keyDownList);
+			const key = keyboard.onkeyevent;
+			const mouse = r._sendMouse;
+			const buttons = r._mouseButtonMask;
+			const touch = (x: number, y: number, mask: number) =>
+				rfbClass?.messages.pointerEvent(r._sock, x, y, mask);
+			// Ctrl 抬起和回车也入队，才不会在 V 之前到达。平时不替换 noVNC 的处理器。
+			keyboard.onkeyevent = (...args) => enqueue(() => key(...args));
+			const deferClicks =
+				(send: typeof mouse, last: number) =>
+				(x: number, y: number, mask: number) => {
+					if (mask || last) enqueue(() => send.call(r, x, y, mask));
+					else send.call(r, x, y, mask);
+					last = mask;
+				};
+			r._sendMouse = deferClicks(mouse, buttons);
+			deferPointer = deferClicks(touch, 0);
+			return (cancelled) => {
+				keyboard.onkeyevent = key;
+				r._sendMouse = mouse;
+				deferPointer = undefined;
+				if (!cancelled) return;
+				for (const [code, sym] of held) key(sym, code, false, null, null);
+				r._mouseButtonMask = 0;
+				if (buttons) mouse.call(r, r._mousePos.x, r._mousePos.y, 0);
+			};
+		},
 		pointer(x, y, mask) {
 			if (!rfb || !live || viewOnly) return;
+			if (deferPointer) return deferPointer(x, y, mask);
 			const { _sock: sock } = rfb as unknown as { _sock: unknown };
 			rfbClass?.messages.pointerEvent(sock, x, y, mask);
 		},

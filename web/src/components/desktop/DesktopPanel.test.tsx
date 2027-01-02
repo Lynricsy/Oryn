@@ -1299,6 +1299,38 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(s.paste).toHaveBeenCalledBefore(s.sendKey);
 	});
 
+	it("等待归还时按住 Ctrl 连粘两次：两次都只发 V，不中途松 Ctrl", async () => {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const s = last();
+		act(() => {
+			s.h.onManagedClipboard?.("display-a");
+			s.h.onStatus("connected");
+		});
+		paste(s.canvas, "本机 A");
+		act(() => s.h.onClipboard("桌面 B"));
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		s.paste.mockClear();
+		s.sendKey.mockClear();
+		for (let i = 0; i < 2; i++) {
+			fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+			paste(s.canvas, "本机 A");
+		}
+		expect(s.sendKey).not.toHaveBeenCalled();
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		expect(s.paste.mock.calls).toEqual([["桌面 B", true]]);
+		expect(s.sendKey.mock.calls).toEqual([[0x76]]);
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		expect(s.sendKey.mock.calls).toEqual([[0x76], [0x76]]);
+		expect(s.paste).toHaveBeenCalledBefore(s.sendKey);
+	});
+
 	it("仅观看时不截获 Ctrl+V，也不发送粘贴内容", () => {
 		uiStore.setState({ desktopControl: false });
 		const { threadId } = setup(READY);

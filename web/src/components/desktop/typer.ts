@@ -10,7 +10,7 @@ import { KEYSYM } from "./keysym";
 const SETTLE_MS = 80;
 /** 停手这么久才还原剪贴板：有的程序粘贴时会分几次来读 */
 export const RESTORE_MS = 1200;
-/** 交出控制时最多等这么久让字打完：远端一直不来取也不能卡住按钮 */
+/** 交出控制或手动粘贴之前最多等这么久让字打完，远端一直不来取也要放行。 */
 export const FINISH_MS = 1000;
 
 export interface TyperHost {
@@ -28,9 +28,15 @@ export interface TyperHost {
 
 type Job = { text: string } | { sym: number; down?: boolean };
 
+/** 只在手动粘贴等软键盘收尾时接管硬件输入；结束时恢复原处理器。 */
+export type PauseInput = (
+	enqueue: (send: () => void) => void,
+) => (cancelled: boolean) => void;
+
 export class Typer {
 	#jobs: Job[] = [];
 	#busy = false;
+	#waiting?: { actions: (() => void)[]; resume?: (cancelled: boolean) => void };
 	/** 正在打的这一轮；`#busy` 时才有意义 */
 	#draining = Promise.resolve();
 	#restore: {
@@ -45,11 +51,19 @@ export class Typer {
 	}
 
 	key(sym: number, down?: boolean): void {
+		if (this.#waiting) {
+			this.#waiting.actions.push(() => this.key(sym, down));
+			return;
+		}
 		this.#jobs.push({ sym, down });
 		this.#run();
 	}
 
 	text(text: string): void {
+		if (this.#waiting) {
+			this.#waiting.actions.push(() => this.text(text));
+			return;
+		}
 		const last = this.#jobs.at(-1);
 		if (last && "text" in last) last.text += text;
 		else this.#jobs.push({ text });
@@ -62,21 +76,62 @@ export class Typer {
 		this.#restore = null;
 	}
 
+	/** 先归还再粘贴。只让第一下粘贴启动等待，其间的粘贴、按键和点击共享顺序。 */
+	paste(send: () => void, pause?: PauseInput): void {
+		if (this.#waiting) {
+			this.#waiting.actions.push(send);
+			return;
+		}
+		const pending = this.finish();
+		if (!pending) {
+			send();
+			return;
+		}
+		const actions: (() => void)[] = [];
+		const waiting = { actions, resume: pause?.((fn) => actions.push(fn)) };
+		this.#waiting = waiting;
+		void pending.then(() => {
+			if (this.#waiting !== waiting) return;
+			send();
+			// GTK 等程序异步取剪贴板。等候期间积压的回车若和 V 一起发，仍会先插进去。
+			setTimeout(() => {
+				if (this.#waiting !== waiting) return;
+				this.#waiting = undefined;
+				waiting.resume?.(false);
+				for (const action of actions) action();
+			}, SETTLE_MS);
+		});
+	}
+
+	cancelPaste(): void {
+		const waiting = this.#waiting;
+		if (!waiting) return;
+		this.#waiting = undefined;
+		waiting.resume?.(true);
+		this.#returnClipboard();
+	}
+
 	/** 会话没了 */
 	stop(): void {
-		this.#jobs = [];
 		this.forget();
+		this.cancelPaste();
+		this.#jobs = [];
 	}
 
 	/** 交出控制之前：排着的打完，马上放回原来的内容。要等时返回 Promise，超过上限的不再打 */
 	finish(): Promise<void> | null {
 		if (this.#busy) return this.#finish();
-		this.cut();
+		this.#returnClipboard();
 		return null;
 	}
 
 	/** 这就要发不出去了：不再等，没打的丢掉，放回原来的内容 */
 	cut(): void {
+		if (this.#waiting) this.cancelPaste();
+		else this.#returnClipboard();
+	}
+
+	#returnClipboard(): void {
 		this.#jobs = [];
 		const held = this.#restore;
 		this.forget();
@@ -90,7 +145,7 @@ export class Typer {
 		});
 		await Promise.race([this.#draining, limit]);
 		clearTimeout(timer);
-		this.cut();
+		this.#returnClipboard();
 	}
 
 	#run(): void {

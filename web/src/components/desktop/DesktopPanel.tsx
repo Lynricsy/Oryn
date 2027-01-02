@@ -657,6 +657,7 @@ function DesktopView({
 						attemptRef.current = 0;
 						setCloseCode(undefined);
 					} else if (st === "closed") {
+						typer.stop();
 						setCloseCode(code);
 						if (code !== undefined && FATAL.has(code)) return;
 						const n = attemptRef.current;
@@ -839,46 +840,49 @@ function DesktopView({
 		const onBeforePaste = (e: Event) => {
 			if (forDesktop(e)) e.preventDefault();
 		};
-		const onPaste = async (e: ClipboardEvent) => {
+		const onBlur = () => {
+			pasteKey = "none";
+			typer.cancelPaste();
+		};
+		const onPaste = (e: ClipboardEvent) => {
 			if (!forDesktop(e)) return;
 			const text = e.clipboardData?.getData("text/plain") ?? "";
 			e.preventDefault();
 			const s = sessionRef.current;
 			if (!s) return;
-			let key = pasteKey;
+			const key = pasteKey;
 			pasteKey = "none";
-			// 刚打完字时，剪贴板还装着临时文字。归还和粘贴按键走同一条有序流。
-			const pending = managedScreen.current && typer.finish();
-			if (pending) {
-				await pending;
+			const send = () => {
 				if (s !== sessionRef.current || !prefs.current.control) return;
-				// 等待期间修饰键可能已经松开，补发完整的 Ctrl+V。
-				if (key === "ctrl") key = "none";
-			}
-			const clip = localClip.current;
-			if (clip.hold) clip.hold = false;
-			else if (text && text !== clip.seen) {
-				if (!s.paste(text)) return;
-				remoteText.current = text;
-				typer.forget();
-			}
-			clip.seen = text;
-			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
-			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
-			if (key === "ctrl") {
+				const clip = localClip.current;
+				if (clip.hold) clip.hold = false;
+				else if (text && text !== clip.seen) {
+					if (!s.paste(text)) return;
+					remoteText.current = text;
+					typer.forget();
+				}
+				clip.seen = text;
+				// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
+				// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
+				if (key === "ctrl") {
+					s.sendKey(keysymOf("v"));
+					return;
+				}
+				if (key === "meta") s.sendKey(KEYSYM.Alt_L, false);
+				s.sendKey(KEYSYM.Control_L, true);
 				s.sendKey(keysymOf("v"));
-				return;
-			}
-			if (key === "meta") s.sendKey(KEYSYM.Alt_L, false);
-			s.sendKey(KEYSYM.Control_L, true);
-			s.sendKey(keysymOf("v"));
-			s.sendKey(KEYSYM.Control_L, false);
+				s.sendKey(KEYSYM.Control_L, false);
+			};
+			if (managedScreen.current) typer.paste(send, s.pauseInput);
+			else send();
 		};
+		window.addEventListener("blur", onBlur);
 		stage.addEventListener("keydown", onKeyDown, true);
 		stage.addEventListener("keyup", onKeyUp, true);
 		document.addEventListener("beforepaste", onBeforePaste);
 		document.addEventListener("paste", onPaste);
 		return () => {
+			window.removeEventListener("blur", onBlur);
 			stage.removeEventListener("keydown", onKeyDown, true);
 			stage.removeEventListener("keyup", onKeyUp, true);
 			document.removeEventListener("beforepaste", onBeforePaste);
