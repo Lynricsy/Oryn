@@ -2549,10 +2549,14 @@
 			"resuming": "马上接着做"
 		},
 		"short": {
+			"tomorrow": "明天 {{time}}",
+			"noTime": "时间还没定",
 			"queued": "轮到就做",
 			"resuming": "马上"
 		},
 		"fail": {
+			"balance": "余额不足",
+			"budget": "花费到上限",
 			"quota": "模型额度用完了",
 			"signedOut": "{{name}} 登录失效",
 			"tookOver": "{{reason}}，没再等"

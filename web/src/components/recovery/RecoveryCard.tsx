@@ -176,7 +176,7 @@ export function RecoveryCard({
 				<div className="min-w-0">
 					<div
 						key={view.title}
-						className="rc-in truncate font-semibold text-[16px]/[24px] text-fg"
+						className="rc-title rc-in truncate font-semibold text-[16px]/[24px] text-fg"
 						title={view.title}
 					>
 						{view.title}

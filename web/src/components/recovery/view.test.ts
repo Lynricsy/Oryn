@@ -33,7 +33,8 @@ const make = (patch: Partial<Recovery>): Recovery => ({
 	actions: ["stop_waiting", "change_role"],
 	...patch,
 });
-const zh = (r: Recovery) => recoveryView(r, NOW, "zh-CN", i18n.getFixedT("zh-CN"));
+const zh = (r: Recovery) =>
+	recoveryView(r, NOW, "zh-CN", i18n.getFixedT("zh-CN"));
 const en = (r: Recovery) => recoveryView(r, NOW, "en", i18n.getFixedT("en"));
 
 describe("这一轮算不算还没收场", () => {
@@ -159,11 +160,7 @@ describe("哪些角色用的是同一份额度", () => {
 });
 
 describe("卡挂在哪一行", () => {
-	const row = (
-		role: string,
-		stopReason?: string,
-		live = false,
-	): BubbleRow =>
+	const row = (role: string, stopReason?: string, live = false): BubbleRow =>
 		({
 			kind: "message",
 			key: `${role}${stopReason}`,

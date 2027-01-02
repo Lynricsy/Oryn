@@ -116,11 +116,21 @@
 }
 @container rc (min-width: 440px) and (max-width: 560px) {
 	.rc-box {
-		column-gap: 11px;
-		padding: 0 12px 0 10px;
+		column-gap: 9px;
+		padding: 0 10px 0 8px;
 	}
 	.rc-acts {
 		grid-template-columns: repeat(2, 78px);
+	}
+	/* 英文长，这一档字小一点才写得全 */
+	:lang(en) .rc-acts {
+		grid-template-columns: repeat(2, 88px);
+	}
+	:lang(en) .rc-acts button {
+		font-size: 13px;
+	}
+	:lang(en) .rc-title {
+		font-size: 14px;
 	}
 }
 /* 窄的地方按钮放到第二行，两个一样宽 */

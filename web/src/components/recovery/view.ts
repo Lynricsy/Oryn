@@ -49,6 +49,8 @@ export function clockText(
 	now: number,
 	lang: string,
 	t: TFunction,
+	/** 手机页头用的短写法：英文的明天不带钟点 */
+	short = false,
 ): string {
 	const time = new Intl.DateTimeFormat(lang, {
 		// 中文按 24 小时写两位（「03:00」），英文不补零
@@ -57,7 +59,8 @@ export function clockText(
 	}).format(at);
 	const days = Math.round((dayStart(at) - dayStart(now)) / 86_400_000);
 	if (days <= 0) return time;
-	if (days === 1) return t("recovery.tomorrow", { time });
+	if (days === 1)
+		return t(short ? "recovery.short.tomorrow" : "recovery.tomorrow", { time });
 	const day = new Intl.DateTimeFormat(
 		lang,
 		days < 7
@@ -97,7 +100,7 @@ function cells(r: Recovery): Pick<RecoveryView, "left" | "right"> {
 	};
 }
 
-/** 停在第一次失败的那一刻，`since` 就是停下的时间；等过一阵才停的，接口没有给时间，不写。 */
+/** `since` 是活儿停在失败上的时刻。中途又试过几次、或主人后来才停的，这个时间说明不了什么，不写。 */
 const STOPPED_AT_ONCE: Record<string, true> = {
 	no_reset: true,
 	quota_unknown: true,
@@ -156,7 +159,10 @@ function waiting(
 			line: at
 				? t("recovery.line.retryAbout", params)
 				: t("recovery.title.noTime"),
-			short: at || t("recovery.title.noTime"),
+			short:
+				retryAt !== undefined
+					? clockText(retryAt, now, lang, t, true)
+					: t("recovery.short.noTime"),
 		};
 	}
 	const swapped =
@@ -173,7 +179,7 @@ function waiting(
 			sub: swapped ?? t("recovery.sub.checking"),
 			...cells(r),
 			line: t("recovery.title.noTime"),
-			short: t("recovery.title.noTime"),
+			short: t("recovery.short.noTime"),
 		};
 	return {
 		...base,
@@ -185,7 +191,7 @@ function waiting(
 		span: swapped ? undefined : { from: r.since, to: at },
 		...cells(r),
 		line: t(swapped ? "recovery.line.retryAt" : "recovery.line.waiting", named),
-		short: when,
+		short: clockText(at, now, lang, t, true),
 	};
 }
 
@@ -302,9 +308,9 @@ export function failText(r: Recovery, t: TFunction): string {
 		case "login_continue":
 			return t("recovery.fail.signedOut", { name: signInName(r.provider) });
 		case "balance":
-			return t("recovery.tag.balance");
+			return t("recovery.fail.balance");
 		case "budget":
-			return t("recovery.tag.budget");
+			return t("recovery.fail.budget");
 		default:
 			return t("recovery.fail.quota");
 	}
@@ -319,7 +325,7 @@ export function blockedText(r: Recovery, t: TFunction): string | undefined {
 		case "signed_out":
 			return t("recovery.fail.signedOut", { name: signInName(r.provider) });
 		case "balance":
-			return t("recovery.tag.balance");
+			return t("recovery.fail.balance");
 		default:
 			return r.phase === "stopped"
 				? t("recovery.tag.out")

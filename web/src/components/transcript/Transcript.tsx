@@ -3234,7 +3234,8 @@ export const Transcript = memo(function Transcript({
 									</div>
 								)}
 								<AwaitingReplyContext.Provider value={awaiting}>
-									{footer}
+									{/* 等额度的卡自己写着在等、马上接着做：不再出「工作中」「已停止」那一行，接上时它撤走也会让正文挪一下 */}
+									{heldIndex === undefined ? footer : <div className="h-4" />}
 								</AwaitingReplyContext.Provider>
 							</>
 						)}
