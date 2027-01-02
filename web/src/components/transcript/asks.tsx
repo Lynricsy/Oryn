@@ -3,7 +3,7 @@
  * 文件来自对话目录（工具记录）；行数来自工作区快照，拿不到（环境睡着、没有快照）就只写文件。
  */
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { formatCount } from "../../lib/format";
@@ -11,6 +11,7 @@ import type { GitTurn } from "../changes/git";
 import { useTurnLines } from "../changes/turn-undo";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import { Icon } from "../ui/icons";
+import { Spinner } from "../ui/primitives";
 import "./asks.css";
 import type { OutlineTurn } from "./turn-rail";
 
@@ -18,24 +19,55 @@ import type { OutlineTurn } from "./turn-rail";
 export interface AskSource {
 	threadId: string;
 	version: string;
+	/** 做到哪了：停下来、又发了一问才换，agent 干活时不变。换了就重取一次（要扫一遍整条对话，不能跟着每条消息取） */
+	settled: string;
+	/** 最后一问还在做 */
+	live: boolean;
 }
 
+type Asks = Schemas["ThreadOutline"] & {
+	/** 取的时候做到哪了 */
+	settled: string;
+};
+
+/**
+ * 每一问的结果。`doing` 是还在做的那一问的序号：刚停下、新结果还没取到时仍算在做，免得先闪一下旧的。
+ * 重取失败时留着已有的。
+ */
 export function useAskOutline(
-	{ threadId, version }: AskSource,
-	options?: { enabled: boolean; staleTime: number },
-): UseQueryResult<Schemas["ThreadOutline"]> {
-	return useQuery({
+	source: AskSource | undefined,
+	enabled = true,
+): UseQueryResult<Asks> & { doing: number | undefined } {
+	const { threadId = "", version = "", settled = "", live } = source ?? {};
+	const now = useRef(settled);
+	now.current = settled;
+	const on = enabled && source !== undefined;
+	const query = useQuery({
 		queryKey: ["thread-questions", threadId, version],
-		queryFn: ({ signal }) =>
-			unwrap<Schemas["ThreadOutline"]>(
+		queryFn: async ({ signal }): Promise<Asks> => {
+			const at = now.current;
+			const got = await unwrap<Schemas["ThreadOutline"]>(
 				api.GET("/api/v1/threads/{id}/outline", {
 					params: { path: { id: threadId } },
 					signal,
 				}),
-			),
+			);
+			return { ...got, settled: at };
+		},
+		enabled: on,
+		staleTime: Number.POSITIVE_INFINITY,
 		gcTime: 0,
-		...options,
 	});
+	const { data, isError, refetch } = query;
+	const old = data !== undefined && data.settled !== settled;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 每次做到新的地方只取一次，失败了等下一次
+	useEffect(() => {
+		if (on && old) void refetch();
+	}, [on, old, settled, refetch]);
+	return {
+		...query,
+		doing: live || (old && !isError) ? data?.turns.at(-1)?.seq : undefined,
+	};
 }
 
 /**
@@ -111,6 +143,17 @@ export function AskFiles({
 					<span className="text-err">{`−${formatCount(deleted)}`}</span>
 				)}
 			</span>
+		</span>
+	);
+}
+
+/** 还在做 */
+export function AskDoing(): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<span className="flex h-5 w-fit items-center gap-1.5 rounded-full bg-active px-2 font-medium text-muted text-xs">
+			<Spinner size={10} />
+			{t("transcript.questions.doing")}
 		</span>
 	);
 }

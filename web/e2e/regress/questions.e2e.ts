@@ -110,3 +110,83 @@ test("行数后补：行高和位置不变；只问看得见的，往下翻再�
 	expect(all).toContain(`q${ASKS - 1}`);
 	expect(all.length).toBeLessThan(35);
 });
+
+test("切筛选：框不缩，筛选那一排不从手指底下挪走", async ({
+	page,
+	isMobile,
+}) => {
+	await page.addInitScript(() => localStorage.setItem("oryn.debug", "1"));
+	await page.goto(`/t/${THREAD}`);
+	await expect(page.locator("[data-index]").first()).toBeAttached();
+	await page.evaluate(() => {
+		const real = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const req = new Request(input, init);
+			if (!new URL(req.url).pathname.endsWith("/outline")) return real(req);
+			return new Response(
+				JSON.stringify({
+					turns: Array.from({ length: 15 }, (_, i) => ({
+						entryId: `q${i}`,
+						seq: i + 1,
+						at: Date.now() - (15 - i) * 60_000,
+						text: `第 ${i + 1} 件：把重连改成退避`,
+						chars: 100,
+						edited: i % 4 === 0,
+						...(i % 7 ? {} : { stopped: "error" }),
+					})),
+				}),
+				{ headers: { "content-type": "application/json" } },
+			);
+		};
+	});
+	if (isMobile)
+		await page
+			.getByTestId("compact-thread-header")
+			.getByTestId("thread-title")
+			.click();
+	else
+		await page
+			.getByRole("button", { name: /更多操作/ })
+			.first()
+			.click();
+	await page
+		.getByRole("menuitem", { name: /我的提问/ })
+		.first()
+		.click();
+	const dialog = page.getByRole("dialog").last();
+	await expect(dialog.getByRole("listitem")).toHaveCount(15);
+	const place = () =>
+		dialog.evaluate((el) => {
+			const row = el.querySelector(".ask-filter [role=group]") as Element;
+			const a = el.getBoundingClientRect();
+			const b = row.getBoundingClientRect();
+			return [a.top, a.height, b.top, b.height].map(Math.round);
+		});
+	// 等打开的动画走完
+	await expect
+		.poll(() =>
+			dialog.evaluate(
+				(el) =>
+					document.getAnimations().filter((a) => {
+						const on = (a.effect as KeyframeEffect | null)?.target;
+						return a.playState !== "finished" && on?.contains(el);
+					}).length,
+			),
+		)
+		.toBe(0);
+	const before = await place();
+	for (const [name, left] of [
+		["没做完", 3],
+		["有改动", 4],
+		["全部", 15],
+	] as const) {
+		await dialog
+			.locator(".ask-filter")
+			.getByRole("button", { name: new RegExp(name) })
+			.click();
+		await expect(dialog.getByRole("listitem")).toHaveCount(left);
+		expect(await place()).toEqual(before);
+		await page.waitForTimeout(300);
+		expect(await place()).toEqual(before);
+	}
+});

@@ -15,11 +15,17 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { dayKey, formatClock, formatTook } from "../../lib/format";
-import { useIndex } from "../../state/stores";
 import { useTurnList } from "../changes/turn-undo";
 import { Button, Dialog, ErrorText, Spinner } from "../ui/primitives";
 import { Segmented } from "../ui/Segmented";
-import { AskFiles, AskStopped, soloTurns, useAskOutline } from "./asks";
+import {
+	AskDoing,
+	AskFiles,
+	type AskSource,
+	AskStopped,
+	soloTurns,
+	useAskOutline,
+} from "./asks";
 import type { OutlineTurn } from "./turn-rail";
 
 const FILTERS = {
@@ -68,16 +74,41 @@ function DayTitle({ at }: { at: number }): ReactNode {
 	}).format(at);
 }
 
+/**
+ * 打开时多高就一直多高：筛少了下面空着，筛选那一排不从手指底下挪走。
+ * 内容撑满弹窗时记的是「窗口减去别处占的」，转屏、键盘弹出后跟着窗口走。
+ */
+function useHeldHeight(
+	ref: RefObject<HTMLElement | null>,
+	ready: boolean,
+): string | undefined {
+	const [height, setHeight] = useState<string>();
+	useLayoutEffect(() => {
+		const el = ref.current;
+		const body = el?.parentElement;
+		if (!ready || !el || !body) return;
+		const pad = getComputedStyle(body);
+		const room =
+			body.clientHeight -
+			Number.parseFloat(pad.paddingTop) -
+			Number.parseFloat(pad.paddingBottom);
+		const full = el.offsetHeight;
+		setHeight(
+			full > room
+				? `min(${full}px, calc(100dvh - ${Math.ceil(window.innerHeight - room)}px))`
+				: `${full}px`,
+		);
+	}, [ref, ready]);
+	return height;
+}
+
 export function QuestionList({
-	threadId,
-	version,
+	source,
 	current,
 	onPick,
 	onClose,
 }: {
-	threadId: string;
-	/** 哪一份转录的哪条分支：换了就重取 */
-	version: string;
+	source: AskSource;
 	/** 打开时正看到哪一问（序号） */
 	current: number | null;
 	onPick: (turn: OutlineTurn) => void;
@@ -85,21 +116,26 @@ export function QuestionList({
 }): ReactNode {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState<Filter>("all");
-	const query = useAskOutline({ threadId, version });
+	const { threadId } = source;
+	const query = useAskOutline(source);
 	const turns = query.data?.turns;
 	const git = useTurnList(threadId, false).data?.turns;
 	const solo = useMemo(
 		() => (turns && git ? soloTurns(turns, git) : undefined),
 		[turns, git],
 	);
-	// 最后一问还在做：用时没到头，先不写
-	const working = useIndex((s) => s.threads[threadId]?.state === "working");
-	const doing = working ? turns?.at(-1) : undefined;
-	const shown = turns?.filter(FILTERS[filter]);
+	// 还在做的那一问没有结果，只在「全部」里
+	const matches = (key: Filter) =>
+		turns?.filter(
+			(x) => FILTERS[key](x) && (key === "all" || x.seq !== query.doing),
+		);
+	const shown = matches(filter);
 	const at =
 		current === null ? undefined : turns?.findLast((x) => x.seq <= current);
 	const here = useRef<HTMLButtonElement>(null);
 	const ready = turns !== undefined;
+	const box = useRef<HTMLDivElement>(null);
+	const minHeight = useHeldHeight(box, ready);
 	useLayoutEffect(() => {
 		if (!ready || !here.current) return;
 		here.current.scrollIntoView?.({ block: "center" });
@@ -113,7 +149,7 @@ export function QuestionList({
 			title={t("transcript.questions.title")}
 			unsaved={false}
 		>
-			<div className="flex min-h-40 flex-col">
+			<div ref={box} className="flex min-h-40 flex-col" style={{ minHeight }}>
 				<div className="ask-filter sticky -top-2 z-10 -mt-2 bg-panel pt-2 pb-1.5">
 					<Segmented
 						label={t("transcript.questions.filter")}
@@ -125,15 +161,18 @@ export function QuestionList({
 								{t(`transcript.questions.${key}`)}
 								{turns && (
 									<span className="font-normal text-faint tabular-nums">
-										{turns.filter(FILTERS[key]).length}
+										{matches(key)?.length}
 									</span>
 								)}
 							</>
 						)}
-						onChange={setFilter}
+						onChange={(next) => {
+							setFilter(next);
+							box.current?.parentElement?.scrollTo?.(0, 0);
+						}}
 					/>
 				</div>
-				{query.isError ? (
+				{query.isError && !turns ? (
 					<div className="flex flex-col items-start gap-2 py-4">
 						<ErrorText error={query.error} />
 						<Button onClick={() => void query.refetch()}>
@@ -168,7 +207,7 @@ export function QuestionList({
 										turn={turn}
 										threadId={threadId}
 										solo={solo?.has(turn.entryId) === true}
-										tookMs={turn === doing ? undefined : turn.tookMs}
+										doing={turn.seq === query.doing}
 										here={turn === at ? here : undefined}
 										onPick={onPick}
 									/>
@@ -210,7 +249,7 @@ function AskRow({
 	threadId,
 	turn,
 	solo,
-	tookMs,
+	doing,
 	here,
 	onPick,
 }: {
@@ -218,25 +257,27 @@ function AskRow({
 	turn: OutlineTurn;
 	/** 能写行数 */
 	solo: boolean;
-	tookMs: number | undefined;
+	doing: boolean;
 	here: Ref<HTMLButtonElement> | undefined;
 	onPick: (turn: OutlineTurn) => void;
 }): ReactNode {
 	const { t, i18n } = useTranslation();
 	const row = useRef<HTMLLIElement>(null);
-	const seen = useSeen(row, solo && turn.edited);
-	const result = turn.edited || turn.stopped !== undefined;
+	const seen = useSeen(row, solo && turn.edited && !doing);
+	const result = doing || turn.edited || turn.stopped !== undefined;
 	const text = turn.text || t("transcript.rail.noText");
 	const brief = isBrief(turn.text);
 	const tone = result ? "lead" : brief ? "brief" : "talk";
 	const when = [
 		turn.at === undefined ? "" : formatClock(turn.at, i18n.language),
-		tookMs === undefined ? "" : formatTook(tookMs, i18n.language),
+		doing || turn.tookMs === undefined
+			? ""
+			: formatTook(turn.tookMs, i18n.language),
 	]
 		.filter(Boolean)
 		.join(" · ");
 	const time = (
-		<span className="ml-auto shrink-0 whitespace-nowrap text-faint text-xs tabular-nums">
+		<span className="ml-auto shrink-0 whitespace-nowrap text-faint text-xs leading-5 tabular-nums">
 			{when}
 		</span>
 	);
@@ -246,7 +287,8 @@ function AskRow({
 			className="ask-row relative pl-2.5"
 			data-tone={tone}
 			data-here={here ? "" : undefined}
-			data-stopped={turn.stopped ? "" : undefined}
+			data-stopped={turn.stopped && !doing ? "" : undefined}
+			data-doing={doing ? "" : undefined}
 		>
 			<button
 				ref={here}
@@ -270,11 +312,17 @@ function AskRow({
 					{!result && time}
 				</span>
 				{result && (
-					<span className="flex w-full items-center gap-2">
+					<span className="flex w-full items-end gap-2">
 						<span className="flex min-w-0 flex-col gap-1">
-							{turn.stopped && <AskStopped why={turn.stopped} />}
-							{turn.edited && (
-								<AskFiles threadId={threadId} turn={turn} count={seen} />
+							{doing ? (
+								<AskDoing />
+							) : (
+								<>
+									{turn.stopped && <AskStopped why={turn.stopped} />}
+									{turn.edited && (
+										<AskFiles threadId={threadId} turn={turn} count={seen} />
+									)}
+								</>
 							)}
 						</span>
 						{time}

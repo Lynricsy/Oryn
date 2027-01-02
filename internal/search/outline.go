@@ -62,18 +62,22 @@ func (s *Service) ThreadOutline(ctx context.Context, threadID string) (apigen.Th
 			if m.Role == "toolResult" {
 				path, edits := editing[m.ResultOf]
 				delete(editing, m.ResultOf)
-				if !edits {
-					m.Files = nil // 别的工具的结果也可能带 path
-				}
-				if len(res.Turns) == 0 || !m.Applied && (!edits || m.Failed && len(m.Files) == 0) {
+				if len(res.Turns) == 0 || !edits && !m.Applied {
 					continue
 				}
-				if len(m.Files) == 0 && path != "" {
-					m.Files = []string{path}
+				var files []string
+				if edits { // 别的工具的结果也可能带 path
+					files = m.LandedFiles()
+				}
+				if !m.Applied && m.Failed && len(files) == 0 {
+					continue
+				}
+				if len(files) == 0 && path != "" {
+					files = []string{path}
 				}
 				last := &res.Turns[len(res.Turns)-1]
 				last.Edited = true
-				for _, f := range m.Files {
+				for _, f := range files {
 					touch(touched, last, f)
 				}
 				continue

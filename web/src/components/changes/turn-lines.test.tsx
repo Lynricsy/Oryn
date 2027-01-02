@@ -19,13 +19,13 @@ function Line({ turn }: { turn: string }) {
 
 const TURNS = Array.from({ length: 11 }, (_, i) => `t${i + 1}`);
 
-const mount = (state: string) => {
+const mount = (state: string, client = new QueryClient(), turns = TURNS) => {
 	getThreadStore("T-1").setState({
 		orb: { id: "orb_1", state, features: ["turn-undo"] } as unknown as Orb,
 	});
 	return render(
-		<QueryClientProvider client={new QueryClient()}>
-			{TURNS.map((turn) => (
+		<QueryClientProvider client={client}>
+			{turns.map((turn) => (
 				<Line key={turn} turn={turn} />
 			))}
 		</QueryClientProvider>,
@@ -60,4 +60,43 @@ it("环境睡着：不问，也不叫醒", async () => {
 	await waitFor(() => expect(screen.getAllByText("t1").length).toBeTruthy());
 	await new Promise((done) => setTimeout(done, 60));
 	expect(listTurns).not.toHaveBeenCalled();
+});
+
+it("没取到的下次打开再问；没有快照的记住，不再问", async () => {
+	const client = new QueryClient();
+	const asked: string[][] = [];
+	let down = true;
+	let late = false;
+	vi.mocked(listTurns).mockImplementation(async (_t, _u, _s, lines = []) => {
+		asked.push(lines);
+		if (down) throw new Error("offline");
+		return {
+			turns: lines
+				.filter((turn) => turn !== "gone")
+				.map((turn) => ({
+					turn,
+					repos: [
+						late
+							? { files: 0, reason: "timeout" as const }
+							: { files: 1, additions: 7 },
+					],
+				})),
+			undos: [],
+		};
+	});
+	const open = async (n: number) => {
+		const view = mount("ready", client, ["a", "gone"]);
+		await waitFor(() => expect(asked.length).toBe(n));
+		await new Promise((done) => setTimeout(done, 20));
+		const text = view.container.textContent;
+		view.unmount();
+		return text;
+	};
+	expect(await open(1)).toBe("agone");
+	down = false;
+	late = true;
+	expect(await open(2)).toBe("agone");
+	late = false;
+	expect(await open(3)).toBe("a+7gone");
+	expect(asked).toEqual([["a", "gone"], ["a", "gone"], ["a"]]);
 });

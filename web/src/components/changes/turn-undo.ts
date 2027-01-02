@@ -112,9 +112,16 @@ export function useTurnList(
 
 /** 一次请求数几轮：小一点，先看到的先出来 */
 const LINES_BATCH = 8;
+interface LinesJob {
+	resolve: (turn: GitTurn | undefined) => void;
+	reject: (error: unknown) => void;
+}
 const waiting = new Map<
 	string,
-	{ target: UndoTarget; turns: Map<string, (turn?: GitTurn) => void> }
+	{
+		target: UndoTarget;
+		turns: Map<string, LinesJob>;
+	}
 >();
 let counting = false;
 
@@ -123,16 +130,21 @@ function countLines(
 	target: UndoTarget,
 	turn: string,
 ): Promise<GitTurn | undefined> {
-	return new Promise((resolve) => {
-		const key = `${target.orbId} ${target.threadId}`;
-		const queue = waiting.get(key) ?? { target, turns: new Map() };
-		waiting.set(key, queue);
-		queue.turns.set(turn, resolve);
-		if (counting) return;
+	const key = `${target.orbId} ${target.threadId}`;
+	const queue = waiting.get(key) ?? { target, turns: new Map() };
+	waiting.set(key, queue);
+	if (!counting) {
 		counting = true;
 		setTimeout(() => void drainLines(), 30);
+	}
+	return new Promise((resolve, reject) => {
+		queue.turns.set(turn, { resolve, reject });
 	});
 }
+
+/** 快照在，只是这次没比成 */
+const missed = (turn: GitTurn | undefined) =>
+	turn?.repos.some((r) => r.reason === "timeout" || r.reason === "git_error");
 
 async function drainLines(): Promise<void> {
 	for (;;) {
@@ -142,20 +154,29 @@ async function drainLines(): Promise<void> {
 		const batch = [...turns].slice(0, LINES_BATCH);
 		for (const [turn] of batch) turns.delete(turn);
 		if (turns.size === 0) waiting.delete(key);
-		// 拿不到就不写行数
-		const list = await listTurns(
-			target,
-			false,
-			undefined,
-			batch.map(([turn]) => turn),
-		).catch(() => undefined);
-		for (const [turn, resolve] of batch)
-			resolve(list?.turns.find((x) => x.turn === turn));
+		try {
+			const list = await listTurns(
+				target,
+				false,
+				undefined,
+				batch.map(([turn]) => turn),
+			);
+			for (const [turn, job] of batch) {
+				const got = list.turns.find((x) => x.turn === turn);
+				if (missed(got)) job.reject(new Error("turn diff unavailable"));
+				else job.resolve(got);
+			}
+		} catch (error) {
+			for (const [, job] of batch) job.reject(error);
+		}
 	}
 	counting = false;
 }
 
-/** 一轮增减几行、改得最多的是哪几个文件；`enabled` 为假时只用已经取过的。没有时为 `null`。 */
+/**
+ * 一轮增减几行、改得最多的是哪几个文件；`enabled` 为假时只用已经取过的。没有快照时为 `null`，不再问；
+ * 断网、没比成的不记，下次打开再问。
+ */
 export function useTurnLines(
 	threadId: string,
 	turn: string,

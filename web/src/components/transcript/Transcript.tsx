@@ -2591,9 +2591,21 @@ export const Transcript = memo(function Transcript({
 		return outline ? withOutline(turns, outline, windowStart) : turns;
 	}, [railMay, rows, items, writing, outline, windowStart]);
 	const askVersion = `${transcriptRev}:${branch.current.id}`;
+	// 提问的结果：停下来、又发了一问才重取。最后一条主人消息之后来过自动消息的，在做的是那一条，不算这一问还在做
+	const lastSeq = items.findLast((x) => x.kind === "message")?.seq ?? 0;
+	const lastUser = rows.findLast(
+		(x) => x.kind === "message" && x.message.role === "user",
+	);
+	const askLive = writing && lastUser !== undefined && isOwnerRow(lastUser);
+	const stopped = useRef(lastSeq);
+	if (!writing) stopped.current = lastSeq;
+	const askSettled = `${questions.at(-1)?.seq}:${stopped.current}`;
 	const askSource = useMemo(
-		() => (onQuestions ? { threadId, version: askVersion } : undefined),
-		[onQuestions, threadId, askVersion],
+		() =>
+			onQuestions
+				? { threadId, version: askVersion, settled: askSettled, live: askLive }
+				: undefined,
+		[onQuestions, threadId, askVersion, askSettled, askLive],
 	);
 	// 短对话不用：够 4 问、够 3 屏才换上；换上之后内容缩短也不换回去，免得滚动条变来变去
 	const railFits =
@@ -2608,7 +2620,6 @@ export const Transcript = memo(function Transcript({
 	const guided = railFits && railLong;
 	const railOn = guided && !touchRail;
 	// 「上次看到这里」：离开（换线程、切走窗口）时看到哪一条；回来后底下多出超过一屏才标，翻过它或又发了消息就撤
-	const lastSeq = items.findLast((x) => x.kind === "message")?.seq ?? 0;
 	const [seen, setSeen] = useState<number | null>(null);
 	const seenOffset = useCallback(
 		(seq: number): number | null => {
@@ -3442,10 +3453,9 @@ export const Transcript = memo(function Transcript({
 						handle={rail}
 					/>
 				)}
-				{questionsOpen && onQuestions && (
+				{questionsOpen && onQuestions && askSource && (
 					<QuestionList
-						threadId={threadId}
-						version={askVersion}
+						source={askSource}
 						current={rail.current?.seq() ?? null}
 						onPick={pickQuestion}
 						onClose={() => onQuestions(false)}
@@ -3467,7 +3477,6 @@ export const Transcript = memo(function Transcript({
 						onEnd={toNewest}
 						onList={openList}
 						asks={askSource}
-						writing={writing}
 						handle={rail}
 					/>
 				)}
