@@ -263,7 +263,7 @@ type reportBody struct {
 	// LinkedItems 是链接了这条线程的事项编号（M49）：Bot 不用回头翻就知道这份回报属于哪件事。放在 JSON 里而不是另起
 	// 一行：Web 的回报解析要求首行之后就是包裹。
 	LinkedItems []int64 `json:"linkedItems,omitempty"`
-	// Continue 在 Reply 没给全时写明从哪里续读；Notice 写明期间丢弃了几条回报。
+	// Continue 在 Reply 没给全时写明从哪里续读；Notice 说明主人结束等待或期间丢弃了几条回报。
 	Continue string `json:"continue,omitempty"`
 	// Corrects 只在更正里有：它更正的是哪一份「结果未确认」的回报。
 	Corrects string `json:"corrects,omitempty"`
@@ -327,7 +327,7 @@ func (s *Service) handleRegistration(ctx context.Context, ev repEvent, r db.Thre
 	}
 	if stopped, wait := s.reportRecovery(ctx, r); wait {
 		return true
-	} else if stopped {
+	} else if stopped != nil {
 		// 取事件时可能已从等待变成停止，不能再等一次带原标签的 TurnEnded。
 		return s.recheckUntagged(ctx, r)
 	}
@@ -431,13 +431,13 @@ func (s *Service) recovered(ctx context.Context, r db.ThreadReport) (out threads
 		return out, false, err
 	}
 	// 失败条目和恢复登记一起提交，可能刚好在事件处理期间入库。补扫和迟到的更正也不能抢报。
-	if !ok || out.Status == threads.TurnError || out.Status == threads.TurnCompleted && s.reviews != nil {
+	if !ok || out.Status == threads.TurnError || out.Status == threads.TurnUnknown || out.Status == threads.TurnCompleted && s.reviews != nil {
 		stopped, wait := s.reportRecovery(ctx, r)
 		if wait {
 			return threads.TurnEvent{}, false, errReportPending
 		}
 		// 退回去改时原派发的回合已成功，改到一半出错仍要报错。
-		if stopped && !out.NotRun && (out.Status != threads.TurnCompleted || s.reviewUnfinished(ctx, r.ThreadID) != nil) {
+		if stopped != nil && !out.NotRun && (out.Status != threads.TurnCompleted || s.reviewUnfinished(ctx, r.ThreadID) != nil) {
 			// retry 已退叶但接续最终停了，原失败条目可能已不在活动分支。不能替还在排队的另一份派发结算。
 			if !ok {
 				n, err := s.st.Reader().CountWaitingTaggedSends(ctx, db.CountWaitingTaggedSendsParams{ThreadID: r.ThreadID, Tag: r.Gen})
@@ -445,7 +445,7 @@ func (s *Service) recovered(ctx context.Context, r db.ThreadReport) (out threads
 					return out, false, err
 				}
 			}
-			return threads.TurnEvent{ThreadID: r.ThreadID, Status: threads.TurnError, HasText: true, Error: "任务已停下，没能接着做"}, true, nil
+			return *stopped, true, nil
 		}
 	}
 	return out, ok, nil
@@ -506,7 +506,7 @@ func (s *Service) settleRestedReports(ctx context.Context) {
 			continue
 		}
 		s.repMu.Lock()
-		s.settleRestedReport(ctx, r, stopped)
+		s.settleRestedReport(ctx, r, stopped != nil)
 		s.repMu.Unlock()
 	}
 }
@@ -560,6 +560,12 @@ func (s *Service) finalFromTurn(ctx context.Context, r db.ThreadReport, ev threa
 	switch ev.Status {
 	case threads.TurnCompleted:
 		body.Review = s.reviewResultOf(ctx, r.ThreadID)
+	case threads.TurnAborted:
+		// 主人结束等待是中止，不是模型报错。说明不是线程的回复。
+		if ev.Stop.Kind == threads.StoppedByOwner && ev.Error != "" {
+			body.Notice, body.Error = ev.Error, ""
+			body.Review = s.reviewUnfinished(ctx, r.ThreadID)
+		}
 	case threads.TurnError:
 		body.Review = s.reviewUnfinished(ctx, r.ThreadID)
 	}
@@ -677,7 +683,7 @@ func (s *Service) deliverReport(ctx context.Context, r db.ThreadReport, state st
 	body.LinkedItems = s.linkedItems(ctx, t.ID)
 	dropped := s.takeDropped(ctx, r.ReportTo)
 	if dropped > 0 {
-		body.Notice = fmt.Sprintf("期间丢弃了 %d 条回报（超过限速或投递失败）；用 list_threads 核对各线程的状态。", dropped)
+		body.Notice += fmt.Sprintf("期间丢弃了 %d 条回报（超过限速或投递失败）；用 list_threads 核对各线程的状态。", dropped)
 	}
 	text := reportText(t.ID, r.Gen, state, body)
 	// ack 在线程锁下调用：库操作放到别的 goroutine。不是终态的回报不重投，没送达就计入丢弃数
@@ -841,6 +847,7 @@ func (b reportBody) redacted(red *redact.Redactor) reportBody {
 	}
 	b.replies = replies
 	b.Title, b.Reply, b.Error, b.Question = readTitle(red, b.Title), red.Text(b.Reply), red.Text(b.Error), red.Text(b.Question)
+	b.Notice = red.Text(b.Notice)
 	return b
 }
 

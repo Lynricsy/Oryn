@@ -23168,10 +23168,17 @@ export interface components {
             /** @description 最近一次失败原因（≤500 字符） */
             error?: string;
         };
+        RecoveryNoticeTask: {
+            threadId: string;
+            title: string;
+        };
         /** @description 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。 */
         RecoveryNotice: {
             /** @description 发生错误时的供应商标识，不是账号或密钥 */
             provider: string;
+            /** @description 用于通知的供应商显示名 */
+            providerName: string;
+            tasks: components["schemas"]["RecoveryNoticeTask"][];
             phase: string;
             reason: string;
             count: number;
@@ -23179,6 +23186,8 @@ export interface components {
         };
         Notification: {
             recovery?: components["schemas"]["RecoveryNotice"];
+            /** @description 仅用于已有通知的 WS 静默更新。替换内容，不响铃、不新弹提示、不增加未读。 */
+            silentUpdate?: boolean;
             id: components["schemas"]["NotificationId"];
             kind: components["schemas"]["NotificationKind"];
             /** @description 所属线程；系统通知（`budget`，以及定时无法建出线程 / 被自动暂停的 `error`）没有线程，省略 */
@@ -29866,7 +29875,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 已换好并安排启动，不代表模型已经应答 */
+            /** @description 已受理。环境未就绪时先叫醒或还原，随后切换角色，进展看线程卡。 */
             204: {
                 headers: {
                     [name: string]: unknown;

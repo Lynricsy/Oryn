@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -68,36 +71,30 @@ func recoveryNoticeID(key string) string {
 	return "ntf_" + ulid.ULID(sum[:16]).String()
 }
 
-// 有窗口的沿用线程摘要的分组依据和本轮恢复时刻；不知道恢复时刻时按首次失败每三分钟合并。
-func stoppedNoticeID(r *db.ThreadRecovery) string {
-	var window int64
-	if r.WindowMs != nil {
-		window = *r.WindowMs
-	}
-	round := fmt.Sprintf("since:%d", r.Since/checkingGrace.Milliseconds())
-	if r.ResumeAt != nil {
-		round = fmt.Sprintf("resume:%d", *r.ResumeAt)
-	}
-	return recoveryNoticeID(fmt.Sprintf("stop:%q:%d:%q:%s", r.Provider, window, deref(r.WindowScope), round))
+func checkingID(id string, since int64) string {
+	return recoveryNoticeID(fmt.Sprintf("check:%s:%d", id, since))
 }
 
-// 保留当时的供应商标识，不把账号、推送短句或报错原文当作协议。
-func (s *Service) recoveryMetadata(ctx context.Context, r *db.ThreadRecovery) apigen.RecoveryNotice {
-	n := apigen.RecoveryNotice{Provider: r.Provider, Phase: r.Phase, Reason: r.Reason, Count: 1, ResumeAt: r.ResumeAt}
-	if r.Phase == "stopped" {
-		start := r.Since - r.Since%checkingGrace.Milliseconds()
-		var window int64
-		if r.WindowMs != nil {
-			window = *r.WindowMs
-		}
-		count, err := s.st.Reader().CountStoppedRecoveryNotices(ctx, db.CountStoppedRecoveryNoticesParams{
-			Provider: r.Provider, WindowMs: window, Scope: deref(r.WindowScope), ResumeAt: r.ResumeAt, Start: start, EndTime: start + checkingGrace.Milliseconds(),
-		})
-		if err == nil && count > 1 {
-			n.Count = int(count)
-		}
+// 等待按实际恢复时刻分组；没有时刻的终止按首次失败每三分钟合并，且原因必须相同。
+func noticeGroup(r *db.ThreadRecovery) db.ListRecoveryNoticeTasksParams {
+	start := r.Since - r.Since%checkingGrace.Milliseconds()
+	group := db.ListRecoveryNoticeTasksParams{
+		Phase: r.Phase, Reason: r.Reason, Provider: r.Provider, Scope: deref(r.WindowScope), ResumeAt: r.ResumeAt,
+		Start: start, EndTime: start + checkingGrace.Milliseconds(),
 	}
-	return n
+	if r.WindowMs != nil {
+		group.WindowMs = *r.WindowMs
+	}
+	return group
+}
+
+func groupID(r *db.ThreadRecovery) string {
+	g := noticeGroup(r)
+	round := fmt.Sprintf("since:%d", g.Start)
+	if g.ResumeAt != nil {
+		round = fmt.Sprintf("resume:%d", *g.ResumeAt)
+	}
+	return recoveryNoticeID(fmt.Sprintf("%s:%s:%q:%d:%q:%s", g.Phase, g.Reason, g.Provider, g.WindowMs, g.Scope, round))
 }
 
 // 没有登记是普通线程，不能把数据库故障也当成没有登记。
@@ -125,76 +122,307 @@ func (s *Service) holdRecovery(id string, key timerKey, pt *pendingTimer, r *db.
 }
 
 // recoveryNotice 在普通去抖后复查最新登记。send 为真而 id 为空表示原通知照常发。
-func (s *Service) recoveryNotice(ctx context.Context, th *apigen.Thread, key timerKey, pt *pendingTimer, r *db.ThreadRecovery) (id, body string, send bool) {
+func (s *Service) recoveryNotice(ctx context.Context, th *apigen.Thread, key timerKey, pt *pendingTimer, r *db.ThreadRecovery) (id string, send bool) {
 	if r.ID == "" {
-		return "", "", !pt.recoveryOnly && (pt.recoveryID == "" || pt.answered)
+		return "", !pt.recoveryOnly && (pt.recoveryID == "" || pt.answered)
 	}
 	if r.Phase == "stopped" && r.Reason == "model_error" {
-		return "", "", !pt.recoveryOnly && (pt.recoveryID == "" || pt.recoveryID == r.ID)
+		if pt.recoveryOnly && s.now()-r.Since >= checkingGrace.Milliseconds() {
+			// 普通错误通常由原来的去抖事件发；已发过慢查的只更正，不凭复查补发。
+			return checkingID(th.ID, r.Since), true
+		}
+		return "", !pt.recoveryOnly && (pt.recoveryID == "" || pt.recoveryID == r.ID)
 	}
 	if th.State != apigen.ThreadStateIdle && th.State != apigen.ThreadStateError {
-		return "", "", false
+		return "", false
 	}
 	if r.DueAt == nil {
 		if r.Phase != "stopped" {
-			return "", "", false
+			return "", false
 		}
 		switch r.Reason {
 		case "manual_stop", "archived", "login_ready", "login_dismissed", "owner_stopped", "disabled":
-			return "", "", false
+			return "", false
 		}
-		return stoppedNoticeID(r), s.stoppedBody(ctx, r.Reason), true
+		return groupID(r), true
 	}
-	// 重试再遇限额时登记 id 会变，沿用首次停下的时间，同一轮最多一次出错、一次更正。
-	round := fmt.Sprintf("%s:%d", th.ID, r.Since)
 	switch r.Phase {
 	case "checking":
+		if r.ResumeAt != nil {
+			// 已确认过的等待到点重查，不再提示一次「正在查」。
+			return "", false
+		}
 		at := max(th.StateChangedAt, r.Since) + checkingGrace.Milliseconds() + 1
 		if left := at - s.now(); left > 0 {
 			s.holdRecovery(th.ID, key, pt, r, time.Duration(left)*time.Millisecond)
-			return "", "", false
+			return "", false
 		}
 		core, ok := s.th.(interface {
 			TurnSettled(context.Context, string) (bool, error)
 		})
 		if !ok {
-			return "", "", false
+			return "", false
 		}
 		if settled, err := core.TurnSettled(ctx, th.ID); err != nil || !settled {
 			s.holdRecovery(th.ID, key, pt, r, 0)
-			return "", "", false
+			return "", false
 		}
-		return recoveryNoticeID("check:" + round), s.st.OwnerText(ctx, "模型报错，任务停下了。正在查额度什么时候恢复", "The model returned an error and the task stopped. Checking when quota will reset."), true
-	case "waiting", "queued":
-		if _, err := s.st.Reader().GetNotification(ctx, recoveryNoticeID("check:"+round)); err == nil {
-			return recoveryNoticeID("wait:" + round), s.st.OwnerText(ctx, "已确认正在等额度，恢复后会自动接着做。", "Waiting for quota. Work will resume automatically when available."), true
+		return checkingID(th.ID, r.Since), true
+	case "waiting":
+		// 手动操作、唤醒失败、凭据复查和已到点的排队都不是新一轮额度用完。
+		if r.Reason == "quota" && r.ResumeAt != nil && *r.ResumeAt > s.now() {
+			return groupID(r), true
 		}
 	case "resuming":
 		if key.kind == KindDone && r.SentAt != nil && r.Progress == "answered" {
 			s.holdRecovery(th.ID, key, pt, r, 0)
 		}
 	}
-	return "", "", false
+	return "", false
 }
 
-// 只发固定短句，绝不拼入供应商文字、账号、窗口名或报错原文。
-func (s *Service) stoppedBody(ctx context.Context, reason string) string {
-	switch reason {
-	case "signed_out":
-		return s.st.OwnerText(ctx, "请重新登录，再接着做。", "Sign in again to resume work.")
-	case "unreadable", "quota_unknown", "no_reset":
-		return s.st.OwnerText(ctx, "无法确认额度恢复时间，请检查额度设置。", "Could not determine the quota reset time. Check quota settings.")
-	case "timeout":
-		return s.st.OwnerText(ctx, "等待额度超时，请查看线程。", "Timed out waiting for quota. Check the thread.")
-	case "attempt_limit":
-		return s.st.OwnerText(ctx, "接连试了三次，额度都不够，已停下。", "Three attempts ran out of quota. Work stopped.")
-	case "unsafe_retry", "delivery_unknown":
-		return s.st.OwnerText(ctx, "无法确认能否安全重试，请查看线程。", "Could not confirm it is safe to retry. Check the thread.")
-	case "weekly", "too_late":
-		return s.st.OwnerText(ctx, "额度恢复时间超出自动等待范围，请查看线程。", "Quota resets outside the automatic wait period. Check the thread.")
-	case "balance", "budget":
-		return s.st.OwnerText(ctx, "余额或预算不足，无法自动接着做。", "Insufficient balance or budget. Automatic resume stopped.")
-	default:
-		return s.st.OwnerText(ctx, "无法自动接着做，请查看线程。", "Automatic resume stopped. Check the thread.")
+// 慢查先以线程和本轮开始时间生成 ID，确认时保留原 ID。只有这种情况才在库里额外保存
+// 真正的组键，供重启后新加入的任务查找；外发元数据只解码公开的 RecoveryNotice。
+type storedNotice struct {
+	apigen.RecoveryNotice
+	GroupID string `json:"groupID,omitempty"`
+}
+
+func priorGroup(ctx context.Context, q *db.Queries, id string, group db.ListRecoveryNoticeTasksParams) (db.Notification, error) {
+	n, err := q.GetNotification(ctx, id)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return n, err
 	}
+	var earliest int64
+	if group.ResumeAt == nil {
+		earliest = group.Start
+	} else if group.Phase == "waiting" && *group.ResumeAt <= group.EndTime+(24*time.Hour).Milliseconds() {
+		// 自动等待不超过一天，按创建时间索引缩小慢查别名的搜索范围。
+		earliest = *group.ResumeAt - (24 * time.Hour).Milliseconds()
+	}
+	return q.GetRecoveryNoticeAlias(ctx, db.GetRecoveryNoticeAliasParams{Earliest: earliest, GroupID: id})
+}
+
+func pendingCheck(ctx context.Context, q *db.Queries, id string) (bool, error) {
+	n, err := q.GetNotification(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var prev apigen.RecoveryNotice
+	if err := json.Unmarshal([]byte(*n.Request), &prev); err != nil {
+		return false, err
+	}
+	return prev.Phase == "checking", nil
+}
+
+// 组装首条或原地更新。与登记核对、首次排投递共用写事务，绝不改已读时间和投递行。
+func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *db.InsertNotificationParams, r *db.ThreadRecovery) ([]db.Notification, error) {
+	meta := storedNotice{RecoveryNotice: apigen.RecoveryNotice{
+		Provider: r.Provider, Phase: r.Phase, Reason: r.Reason, ResumeAt: r.ResumeAt,
+	}}
+	var targets []string
+	if r.Phase == "checking" || r.Reason == "model_error" {
+		if r.Reason == "model_error" {
+			pending, err := pendingCheck(ctx, q, p.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !pending {
+				return nil, errDuplicate
+			}
+			targets = append(targets, p.ID)
+		}
+		meta.Tasks = []apigen.RecoveryNoticeTask{{ThreadID: r.ThreadID, Title: p.Title}}
+	} else {
+		group := noticeGroup(r)
+		old, err := priorGroup(ctx, q, p.ID, group)
+		if err == nil {
+			if err := json.Unmarshal([]byte(*old.Request), &meta); err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(meta.Tasks, func(task apigen.RecoveryNoticeTask) bool { return task.ThreadID == r.ThreadID }) {
+				return nil, errDuplicate
+			}
+			targets = append(targets, old.ID)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+
+		// 首次就收齐同一批，避免第一个回调到时只报一条。后来加入只追加，不删已结束的历史成员。
+		var rows []db.ListRecoveryNoticeTasksRow
+		if len(targets) == 0 {
+			rows, err = q.ListRecoveryNoticeTasks(ctx, group)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			rows = []db.ListRecoveryNoticeTasksRow{{ThreadID: r.ThreadID, Title: p.Title, Since: r.Since}}
+		}
+		before := len(meta.Tasks)
+		for _, row := range rows {
+			if s.Watching(row.ThreadID) {
+				continue
+			}
+			meta.Tasks = append(meta.Tasks, apigen.RecoveryNoticeTask{ThreadID: row.ThreadID, Title: row.Title})
+			if p.CreatedAt-row.Since < checkingGrace.Milliseconds() {
+				continue
+			}
+			// 同批先处理的未必是慢查那一条；已有的慢查通知都只更正，不新建。
+			id := checkingID(row.ThreadID, row.Since)
+			pending, err := pendingCheck(ctx, q, id)
+			if err != nil {
+				return nil, err
+			}
+			if pending {
+				targets = append(targets, id)
+			}
+		}
+		if len(meta.Tasks) == before {
+			return nil, errRecoveryMoved
+		}
+	}
+	meta.Count = len(meta.Tasks)
+	locale, err := q.GetOwnerLanguage(ctx)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	meta.ProviderName = providerName(r.Provider, locale)
+	p.Title, p.Body = recoveryText(&meta.RecoveryNotice, locale, p.CreatedAt)
+	if len(targets) > 1 || len(targets) == 1 && targets[0] != p.ID {
+		meta.GroupID = p.ID
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		return nil, err
+	}
+	p.Request = new(string(b))
+	var updates []db.Notification
+	for _, id := range targets {
+		n, err := q.UpdateRecoveryNotice(ctx, db.UpdateRecoveryNoticeParams{ID: id, Title: p.Title, Body: p.Body, Request: p.Request})
+		if err != nil {
+			return nil, err
+		}
+		updates = append(updates, n)
+	}
+	return updates, nil
+}
+
+// 只用固定的显示名，未知供应商不能直接拼标识，避免把账号等配置写进外送文案。
+func providerName(id, locale string) string {
+	switch id {
+	case "anthropic", "claude":
+		return "Claude"
+	case "openai-codex", "codex":
+		return "Codex"
+	case "openai":
+		return "OpenAI"
+	case "google", "google-gemini-cli", "gemini":
+		return "Gemini"
+	case "github-copilot":
+		return "GitHub Copilot"
+	case "antigravity":
+		return "Antigravity"
+	case "openrouter":
+		return "OpenRouter"
+	case "stencil":
+		return "Stencil"
+	case "google-vertex", "vertex":
+		return "Vertex AI"
+	case "azure-openai":
+		return "Azure OpenAI"
+	case "amazon-bedrock", "bedrock":
+		return "AWS Bedrock"
+	case "mistral":
+		return "Mistral"
+	case "opencode-go":
+		return "OpenCode Go"
+	case "opencode-zen":
+		return "OpenCode Zen"
+	case "deepseek":
+		return "DeepSeek"
+	case "moonshot", "kimi":
+		return "Kimi"
+	case "zai", "zhipu":
+		return "GLM"
+	case "minimax":
+		return "MiniMax"
+	case "xai":
+		return "Grok"
+	}
+	if locale == "en" {
+		return "Model provider"
+	}
+	return "模型供应商"
+}
+
+func recoveryTime(at, now int64, english bool) string {
+	t := time.UnixMilli(at).UTC()
+	if at-now <= (24 * time.Hour).Milliseconds() {
+		return t.Format("15:04 UTC")
+	}
+	if english {
+		return t.Format("Mon 15:04 UTC")
+	}
+	return "周" + string([]rune("日一二三四五六")[t.Weekday()]) + t.Format(" 15:04 UTC")
+}
+
+func recoveryText(n *apigen.RecoveryNotice, locale string, now int64) (title, body string) {
+	english := locale == "en"
+	pick := func(zh, en string) string {
+		if english {
+			return en
+		}
+		return zh
+	}
+	names := make([]string, len(n.Tasks))
+	for i, task := range n.Tasks {
+		names[i] = displayTitle(Message{Title: task.Title, Locale: locale})
+	}
+	if n.Phase == "checking" {
+		return names[0], pick("正在查额度，恢复时间还没定", "Checking quota. The reset time is not yet known.")
+	}
+	var at string
+	if n.ResumeAt != nil {
+		at = recoveryTime(*n.ResumeAt, now, english)
+	}
+	if n.Phase == "waiting" {
+		if n.Count == 1 {
+			return names[0], fmt.Sprintf(pick("额度用完了，约 %s 接着做", "Quota exhausted. Resuming around %s."), at)
+		}
+		title = fmt.Sprintf(pick("%s 额度用完了，%d 个任务约 %s 接着做", "%s quota exhausted. %d tasks will resume around %s."), n.ProviderName, n.Count, at)
+	} else {
+		var why string
+		switch n.Reason {
+		case "workspace_saved":
+			why = pick("工作区收起来了，点继续就恢复", "workspace saved; choose Continue to restore")
+		case "signed_out":
+			why = pick("登录失效", "sign-in expired")
+		case "unreadable", "quota_unknown", "no_reset":
+			why = pick("额度恢复时间未确定", "quota reset time unknown")
+		case "timeout":
+			why = pick("等待额度超时", "quota wait timed out")
+		case "attempt_limit":
+			why = pick("连续三次额度不足", "quota exhausted on three attempts")
+		case "unsafe_retry", "delivery_unknown":
+			why = pick("无法确认能否安全重试", "retry safety unknown")
+		case "weekly", "too_late":
+			why = pick("额度恢复时间超出自动等待范围", "quota reset beyond the automatic wait period")
+			if at != "" {
+				why = fmt.Sprintf(pick("额度约 %s 恢复", "quota resets around %s"), at)
+			}
+		case "balance", "budget":
+			why = pick("余额或预算不足", "insufficient balance or budget")
+		default:
+			why = pick("无法自动接着做", "automatic resume unavailable")
+		}
+		if english && n.Count == 1 {
+			title = fmt.Sprintf("%s %s: 1 task stopped", n.ProviderName, why)
+		} else {
+			title = fmt.Sprintf(pick("%s %s，%d 个任务停下了", "%s %s: %d tasks stopped"), n.ProviderName, why, n.Count)
+		}
+	}
+	return title, strings.Join(names, pick("、", ", "))
 }

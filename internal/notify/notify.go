@@ -387,7 +387,7 @@ func (s *Service) revokeLoop(ctx context.Context) {
 		case edit := <-s.revokeCh:
 			rctx, cancel := context.WithTimeout(ctx, httpTimeout)
 			if edit.deliveryID != "" {
-				s.editAsk(rctx, edit.deliveryID)
+				s.editTelegram(rctx, edit.deliveryID)
 			} else {
 				s.revokeButtons(rctx, edit.id)
 				s.withdraw(rctx, edit.id)
@@ -731,7 +731,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		s.dropUnreadIfNone(ctx, threadID)
 		return
 	}
-	var noticeID, body string
+	var noticeID string
 	var expected *db.ThreadRecovery
 	enabled, hasSwitch := s.th.(interface{ RecoveryEnabled() bool })
 	if key.kind != KindInput && (th.Kind == nil || *th.Kind == apigen.ThreadKindWork) && (!hasSwitch || enabled.RecoveryEnabled()) {
@@ -742,7 +742,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 			return
 		}
 		var send bool
-		noticeID, body, send = s.recoveryNotice(ctx, &th, key, pt, &r)
+		noticeID, send = s.recoveryNotice(ctx, &th, key, pt, &r)
 		if !send {
 			s.dropUnreadIfNone(ctx, threadID)
 			return
@@ -751,6 +751,10 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		if noticeID != "" {
 			key.kind = KindError
 		}
+	} else if pt.recoveryOnly || pt.recoveryID != "" && !pt.answered {
+		// 关掉开关且最后一张卡已清除，不能把旧复查事件变成空的普通错误。
+		s.dropUnreadIfNone(ctx, threadID)
+		return
 	}
 	// Space 协调对话按主人选的档位（见 space.go）；off 时待答与出错同样只写进列表、直接记为已读
 	space := s.spaceOf(ctx, th)
@@ -795,7 +799,6 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 	title := s.threadTitle(ctx, th)
 	if noticeID == "" {
 		noticeID = ids.New("ntf")
-		body = pt.reason
 	}
 	p := db.InsertNotificationParams{ID: noticeID, ThreadID: &threadID, Kind: key.kind, Title: title, CreatedAt: s.now()}
 	switch key.kind {
@@ -807,15 +810,7 @@ func (s *Service) emit(ctx context.Context, threadID string, key timerKey, pt *p
 		}
 		p.Body = s.doneBody(ctx, answers, pt.sum)
 	case KindError:
-		p.Body = body
-		if expected != nil && expected.ID != "" && expected.Reason != "model_error" {
-			meta := s.recoveryMetadata(ctx, expected)
-			b, _ := json.Marshal(meta)
-			p.Request = new(string(b))
-			if meta.Count > 1 {
-				p.Body = fmt.Sprintf(s.st.OwnerText(ctx, "%d 个任务因额度或登录问题停下了。", "%d tasks stopped because of quota or sign-in issues."), meta.Count)
-			}
-		}
+		p.Body = pt.reason
 	case KindInput:
 		if key == questionKey {
 			ok, err := s.questionNotice(ctx, threadID, pt.questions, &p)
@@ -946,6 +941,7 @@ var errRecoveryMoved = errors.New("notify: recovery changed")
 func (s *Service) recordCurrent(ctx context.Context, p db.InsertNotificationParams, expected *db.ThreadRecovery) error {
 	now := p.CreatedAt
 	var dels []db.NotificationDelivery
+	var edits []db.Notification
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if expected != nil {
 			r, err := currentRecovery(ctx, q, *p.ThreadID)
@@ -954,6 +950,12 @@ func (s *Service) recordCurrent(ctx context.Context, p db.InsertNotificationPara
 			}
 			if r.ID != expected.ID || r.Revision != expected.Revision {
 				return errRecoveryMoved
+			}
+			if r.ID != "" && (r.Reason != "model_error" || p.ID == checkingID(r.ThreadID, r.Since)) {
+				edits, err = s.prepareRecoveryNotice(ctx, q, &p, &r)
+				if err != nil || len(edits) > 0 {
+					return err
+				}
 			}
 		}
 		n, err := q.InsertNotification(ctx, p)
@@ -998,6 +1000,13 @@ func (s *Service) recordCurrent(ctx context.Context, p db.InsertNotificationPara
 	})
 	if err != nil {
 		return err
+	}
+	if len(edits) > 0 {
+		for _, n := range edits {
+			s.broadcastEdit(ctx, n, true)
+		}
+		s.dropUnreadIfNone(ctx, *p.ThreadID)
+		return nil
 	}
 	names, _ := s.channelNames(ctx)
 	avatars := s.newAvatarResolver()

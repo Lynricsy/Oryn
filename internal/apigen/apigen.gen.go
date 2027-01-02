@@ -19382,6 +19382,9 @@ type Notification struct {
 	// ResolvedAt 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失
 	ResolvedAt *TimestampMs `json:"resolvedAt,omitempty"`
 
+	// SilentUpdate 仅用于已有通知的 WS 静默更新。替换内容，不响铃、不新弹提示、不增加未读。
+	SilentUpdate *bool `json:"silentUpdate,omitempty"`
+
 	// ThreadID 所属线程；系统通知（`budget`，以及定时无法建出线程 / 被自动暂停的 `error`）没有线程，省略
 	ThreadID *ThreadID `json:"threadId,omitempty"`
 	Title    string    `json:"title"`
@@ -24153,10 +24156,20 @@ type RecoveryNotice struct {
 
 	// Provider 发生错误时的供应商标识，不是账号或密钥
 	Provider string `json:"provider"`
-	Reason   string `json:"reason"`
+
+	// ProviderName 用于通知的供应商显示名
+	ProviderName string `json:"providerName"`
+	Reason       string `json:"reason"`
 
 	// ResumeAt UTC 毫秒时间戳
-	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
+	ResumeAt *TimestampMs         `json:"resumeAt,omitempty"`
+	Tasks    []RecoveryNoticeTask `json:"tasks"`
+}
+
+// RecoveryNoticeTask defines model for RecoveryNoticeTask.
+type RecoveryNoticeTask struct {
+	ThreadID string `json:"threadId"`
+	Title    string `json:"title"`
 }
 
 // RecoveryRoleRequest role 与 provider + modelId 二选一

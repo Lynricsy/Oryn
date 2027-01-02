@@ -2318,7 +2318,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RecoveryRoleRequest' }
       responses:
-        '204': { description: 已换好并安排启动，不代表模型已经应答 }
+        '204': { description: 已受理。环境未就绪时先叫醒或还原，随后切换角色，进展看线程卡。 }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/recovery/retry:
     parameters:
@@ -29173,12 +29173,22 @@ components:
         error:
           type: string
           description: 最近一次失败原因（≤500 字符）
+    RecoveryNoticeTask:
+      type: object
+      required: [threadId, title]
+      properties:
+        threadId: { type: string }
+        title: { type: string }
     RecoveryNotice:
       type: object
       description: 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。
-      required: [provider, phase, reason, count]
+      required: [provider, providerName, phase, reason, count, tasks]
       properties:
         provider: { type: string, description: 发生错误时的供应商标识，不是账号或密钥 }
+        providerName: { type: string, description: 用于通知的供应商显示名 }
+        tasks:
+          type: array
+          items: { $ref: '#/components/schemas/RecoveryNoticeTask' }
         phase: { type: string }
         reason: { type: string }
         count: { type: integer, minimum: 1 }
@@ -29189,6 +29199,9 @@ components:
       properties:
         recovery:
           $ref: '#/components/schemas/RecoveryNotice'
+        silentUpdate:
+          type: boolean
+          description: 仅用于已有通知的 WS 静默更新。替换内容，不响铃、不新弹提示、不增加未读。
         id: { $ref: '#/components/schemas/NotificationId' }
         kind: { $ref: '#/components/schemas/NotificationKind' }
         threadId:

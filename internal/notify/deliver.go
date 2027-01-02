@@ -353,10 +353,13 @@ func (s *Service) deliverOne(ctx context.Context, now int64, d db.NotificationDe
 	if r.Err == nil && d.SubscriptionID != nil {
 		s.withdrawIfResolved(ctx, sender, m)
 	}
-	// 发送期间 ask 才被认出时，补全事件还没有 Telegram 消息号。
-	if r.Err == nil && err == nil && d.Target == "telegram" && n.Kind == KindInput && !uiprompt.IsQuestion(m.Request) && omprpc.FormHTML(m.Request) != "" {
-		if fresh, err := rq.GetNotification(ctx, n.ID); err == nil && fresh.ResolvedAt == nil && fresh.Request != nil && uiprompt.IsQuestion(json.RawMessage(*fresh.Request)) {
-			s.scheduleAskEdit(ctx, d.ID)
+	// 发送期间才认出 ask 或更新额度时，编辑事件还没有 Telegram 消息号。
+	if r.Err == nil && err == nil && d.Target == "telegram" && n.Request != nil {
+		ask := n.Kind == KindInput && !uiprompt.IsQuestion(m.Request) && omprpc.FormHTML(m.Request) != ""
+		if ask || n.Kind == KindError {
+			if fresh, err := rq.GetNotification(ctx, n.ID); err == nil && fresh.ResolvedAt == nil && fresh.Request != nil && *fresh.Request != *n.Request {
+				s.scheduleTelegramEdit(ctx, d.ID)
+			}
 		}
 	}
 	return ok, err
