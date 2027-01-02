@@ -28,7 +28,7 @@ export interface DesktopSession {
 	 * 把文本写进远端剪贴板；只看或 RFB 未建好时不发（noVNC 会静默丢弃）并返回 false。
 	 * 内容马上交过去，不等远端来取：变成只看之后 noVNC 不再应答，那时才有人粘贴就是空的。
 	 */
-	paste(text: string): boolean;
+	paste(text: string | null, restore?: boolean): boolean;
 	/** 同上，但等远端来取时才给：有程序来取（在粘贴）就完成，一直没来也会完成，不让人干等。发不出去时返回 null */
 	offer(text: string): Promise<void> | null;
 	/** `down` 省略 = 按下再抬起 */
@@ -90,7 +90,7 @@ export function desktopSocketUrl(
 	const proto = location.protocol === "https:" ? "wss:" : "ws:";
 	const at =
 		screen === MAIN_SCREEN ? "" : `&screen=${encodeURIComponent(screen)}`;
-	return `${proto}//${location.host}/api/v1/orbs/${encodeURIComponent(orbId)}/desktop/ws?ticket=${encodeURIComponent(ticket)}${at}`;
+	return `${proto}//${location.host}/api/v1/orbs/${encodeURIComponent(orbId)}/desktop/ws?ticket=${encodeURIComponent(ticket)}${at}&clipboard=1`;
 }
 
 /** 按缩放模式设置 RFB：跟随 = 远端分辨率随容器变化；适应 = 远端不变、本地等比缩放。两者都不裁剪。 */
@@ -143,6 +143,7 @@ export function openDesktopSession(
 	};
 	emit("connecting");
 	let ws: WebSocket | undefined;
+	let managed = false;
 	void (async () => {
 		try {
 			const { ticket } = await unwrap(api.POST("/api/v1/ws-ticket"));
@@ -152,6 +153,17 @@ export function openDesktopSession(
 			if (closed) return;
 			ws = new WebSocket(desktopSocketUrl(orbId, ticket, screen));
 			ws.binaryType = "arraybuffer";
+			// 只有新 orbd 确认后才有这一帧。先于 noVNC 收下它，旧版第一帧仍是二进制 RFB。
+			ws.addEventListener(
+				"message",
+				(e) => {
+					if (e.data === "clipboard=1") {
+						e.stopImmediatePropagation();
+						managed = true;
+					}
+				},
+				{ once: true },
+			);
 			let code: number | undefined;
 			// 先于 RFB 登记：RFB 在同一个 close 事件里派发 disconnect 时，关闭码已经记下
 			ws.addEventListener("close", (e) => {
@@ -209,8 +221,27 @@ export function openDesktopSession(
 			const { _sock: sock } = rfb as unknown as { _sock: unknown };
 			rfbClass?.messages.pointerEvent(sock, x, y, mask);
 		},
-		paste(text) {
+		paste(text, restore = false) {
 			if (!rfb || viewOnly) return false;
+			if (managed && ws && restore) {
+				if (ws.readyState !== WebSocket.OPEN) return false;
+				ws.send("restore");
+				return true;
+			}
+			if (text === null) return false;
+			if (managed && ws) {
+				if (ws.readyState !== WebSocket.OPEN) return false;
+				// 大段文字仍走 noVNC 的分块发送，不另存一份。
+				const limit = 1024 * 1024 - 4; // WS 单帧上限，扣除 put:
+				if (
+					text.length <= limit / 3 ||
+					(text.length <= limit && new Blob([text]).size <= limit)
+				) {
+					ws.send(`put:${text}`);
+					return true;
+				}
+				ws.send("forget");
+			}
 			rfb.clipboardPasteFrom(text);
 			const { _sock, _clipboardServerCapabilitiesActions: can } =
 				rfb as unknown as RfbInside;
@@ -220,6 +251,10 @@ export function openDesktopSession(
 		},
 		offer(text) {
 			if (!rfb || viewOnly) return null;
+			if (managed && ws) {
+				if (ws.readyState !== WebSocket.OPEN) return null;
+				ws.send("save");
+			}
 			const { _sock: sock } = rfb as unknown as RfbInside;
 			rfb.clipboardPasteFrom(text);
 			return new Promise((resolve) => {

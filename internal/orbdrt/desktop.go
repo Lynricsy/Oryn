@@ -158,6 +158,10 @@ type desktop struct {
 
 	ctlT DeskControlTimings
 
+	clipMu sync.Mutex
+	loan   *clipLoan  // 软键盘临时借用的 CLIPBOARD（按屏）
+	held   *selection // 当前由 orbd 提供的原件，下一轮输入时可直接借用
+
 	rec *deskRecorder // 录制器（deskrecord.go）
 
 	// emitMu 让 OnDesktopState 回调按状态修改的顺序发生；last 是上一次交出的快照（JSON），相同则不重复交出。

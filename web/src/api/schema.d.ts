@@ -24916,6 +24916,7 @@ export interface components {
          *     Xvnc（unix socket `$HOME/.oryn/vnc.sock`）之间的原始 RFB 字节。只有 hello `features` 含 `desktop` 的 orbd 才接受。
          *     M45：`screen` 选屏（缺省 `main`，只有 hello 含 `desktop-screens` 的 orbd 认识）；目标屏不存在或已 park 时 orbd 先拉起它再对接，
          *     拉起失败回 `screen_unavailable`，绝不退回别的屏。
+         *     双方都指定 clipboard=true 时，发给 orbd 的每一帧前带 4 字节大端长度，最高位为 1 表示剪贴板命令，否则是 RFB；反向仍为原始 RFB。
          */
         LinkStreamDesk: {
             /**
@@ -24923,12 +24924,14 @@ export interface components {
              * @enum {string}
              */
             t: "desk";
+            clipboard?: boolean;
             /** @description 要对接的屏幕（M45）；省略 = `main` */
             screen?: components["schemas"]["LinkDesktopScreenId"];
         };
         /** @description orbd 对 `desk` 流的应答行 */
         LinkDeskReply: {
             ok: boolean;
+            clipboard?: boolean;
             /** @description `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败） */
             code?: string;
             message?: string;

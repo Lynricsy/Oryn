@@ -55,7 +55,12 @@ func (r *Runtime) serveDesk(st *link.Stream) {
 		reject(deskFailed, err.Error())
 		return
 	}
-	if !r.writeReplyLine(st, apigen.LinkDeskReply{Ok: true}) {
+	reply := apigen.LinkDeskReply{Ok: true}
+	if st.Header.Clipboard {
+		reply.Clipboard = new(true)
+		conn = &deskInput{Conn: conn, desk: d, sock: d.xSocket()}
+	}
+	if !r.writeReplyLine(st, reply) {
 		d.viewerUndo()
 		_ = conn.Close()
 		_ = st.Close()

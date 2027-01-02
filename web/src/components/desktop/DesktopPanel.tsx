@@ -26,8 +26,7 @@
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
  * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去：
  * 不然桌面里复制的内容、弹层刚发过去的文字，一按 Ctrl+V 就被本机剪贴板里的旧内容覆盖；本机剪贴板没有文字时也照常粘贴。
- * 这份记录跟着每条 VNC 连接（换屏、断线重连都重新记）：Xvnc 在发剪贴板的那条连接断开时就释放 CLIPBOARD，
- * 重连后桌面剪贴板已经空了，同一段本机文字必须重新发。
+ * 这份记录跟着每条 VNC 连接（换屏、断线重连都重新记）：旧版桌面在连接断开时会释放 CLIPBOARD。
  * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 软键盘打开时临时按「适应」缩放，远端分辨率不随键盘高度抖动。
@@ -556,7 +555,7 @@ function DesktopView({
 					localClip.current.seen = null;
 					return sessionRef.current?.offer(text) ?? null;
 				},
-				restore: (text) => void sessionRef.current?.paste(text),
+				restore: (text) => void sessionRef.current?.paste(text, true),
 				clipboard: () => remoteText.current,
 				terminal: () => inTerminal.current,
 			}),
@@ -675,7 +674,7 @@ function DesktopView({
 		s.setViewOnly(!prefs.current.control);
 		s.setScale(prefs.current.scale);
 		s.setFocusOnClick(!prefs.current.kbActive);
-		// 新连接：Xvnc 已在上一条连接断开时释放了它发过去的剪贴板
+		// 新连接不沿用上次的去重记录，兼容断线后会清空剪贴板的旧版桌面。
 		localClip.current = { seen: null, hold: false };
 		remoteText.current = null;
 		sessionRef.current = s;

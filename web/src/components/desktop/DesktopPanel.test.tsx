@@ -1274,7 +1274,7 @@ describe("DesktopPanel 剪贴板", () => {
 		await act(() => vi.advanceTimersByTimeAsync(3000));
 		vi.useRealTimers();
 		expect(s.offer.mock.calls).toEqual([["你好"]]);
-		expect(s.paste.mock.calls).toEqual([[kept]]);
+		expect(s.paste.mock.calls).toEqual([[kept, true]]);
 	});
 
 	/** 手机整屏接管着，桌面里原来复制着「原来的」，刚打完「你好」 */
@@ -1316,7 +1316,7 @@ describe("DesktopPanel 剪贴板", () => {
 		});
 		await act(async () => take());
 		await waitFor(() => expect(controlCalls()).toHaveLength(1));
-		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+		expect(s.paste.mock.calls).toEqual([["原来的", true]]);
 	});
 
 	it("远端一直不来取：「交还」最多等一秒", async () => {
@@ -1325,7 +1325,7 @@ describe("DesktopPanel 剪贴板", () => {
 		await waitFor(() => expect(controlCalls()).toHaveLength(1), {
 			timeout: 1400,
 		});
-		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+		expect(s.paste.mock.calls).toEqual([["原来的", true]]);
 	});
 
 	it("打完汉字马上点「完成」：剪贴板放回去之后才作答", async () => {
@@ -1342,7 +1342,7 @@ describe("DesktopPanel 剪贴板", () => {
 		fireEvent.click(screen.getByTestId("desktop-done"));
 		await act(async () => take());
 		await waitFor(() => expect(answerUi).toHaveBeenCalledTimes(1));
-		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+		expect(s.paste.mock.calls).toEqual([["原来的", true]]);
 	});
 
 	it.each([

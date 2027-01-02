@@ -18,8 +18,8 @@ export interface TyperHost {
 	key(keysym: number, down?: boolean): void;
 	/** 放进远端剪贴板；发不出去时返回 null，否则等到远端取走（或等不到了）才完成 */
 	offer(text: string): Promise<void> | null;
-	/** 把原来的内容放回远端剪贴板 */
-	restore(text: string): void;
+	/** 归还远端剪贴板。旧版桌面依赖网页记下的文字，新版由桌面自己保管所有格式。 */
+	restore(text: string | null): void;
 	/** 远端剪贴板里现在是什么；不知道时为 null */
 	clipboard(): string | null;
 	/** 当前窗口是终端：粘贴键是 Ctrl+Shift+V */
@@ -80,7 +80,7 @@ export class Typer {
 		this.#jobs = [];
 		const held = this.#restore;
 		this.forget();
-		if (held && held.text !== null) this.#host.restore(held.text);
+		if (held) this.#host.restore(held.text);
 	}
 
 	async #finish(): Promise<void> {
@@ -123,7 +123,7 @@ export class Typer {
 		if (!held) return;
 		held.timer = setTimeout(() => {
 			this.#restore = null;
-			if (held.text !== null) this.#host.restore(held.text);
+			this.#host.restore(held.text);
 		}, RESTORE_MS);
 	}
 }

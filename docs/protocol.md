@@ -846,6 +846,17 @@ orb 镜像带一块常驻的 X11 桌面（Xvnc `:1` + openbox），Chromium 由 
 |`desktop.state`|`LinkCtlDesktopStateParams{displayReady, browser, profileId?, profileMode?, readonlyReason?, dirty, control?, proxy?}`（`readonlyBy` 已废弃、恒空；`control` 见「桌面控制状态」，旧 orbd 省略；`proxy` 见「M36」）|orbd→orynd 通知，**全量**。发送时机：任一字段变化、link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写 `orb_desktops` 镜像（`reported=1`；`control` 以 JSON 存 `orb_desktops.control`），经 WS `orb` 消息推送（`Orb.desktop`）；`browser` 不合法丢弃；orb 为 `deleting` / `deleted` 时不写。控制面以库为准纠正上报的模式：orbd 报只读而库里它仍是当前修订与代数的持有者 → `PUT …&keep=1&mode=exclusive`；orbd 报独占而库里是只读 → 重发 `profile.mode`|
 |`profile.mode`|`LinkCtlProfileModeParams{profileId, mode, reason}` → `LinkCtlOkResult`（`by` / `byThreadId` 已废弃，不发送也不采用）|orynd→orbd 请求（10s，失败只记日志）。目前只在接管时发给原持有者：`{mode:"readonly", reason:"taken_over"}`，不带接管方的任何信息（标记文件 orb 内 agent 可读）；界面上的「已被〈线程〉接管」取自控制面库。orbd 只在标记的 `profileId` 相同时生效（否则错误 `profile_mismatch`）：标记改为只读、`dirty=false`、浏览器与标签页不动，之后导出一律 409 `profile_readonly`。`mode=exclusive` → `invalid_params`（独占只能经重新装载取得）。丢失无害：控制面按围栏代数丢弃迟到的保存，下次同步的 `PUT /desktop/profile` 也带 `mode`|
 
+### 桌面剪贴板的临时借用
+
+网页在桌面 WS 地址上带 `clipboard=1`，控制面在 `desk` 流头带 `clipboard:true`。只有应答行也带 `clipboard:true` 时，控制面才在第一段 RFB 之前给网页一个文本帧 `clipboard=1`。任一端是旧版就继续双向透传原始 RFB，网页仍用记下的纯文本还原。
+
+协商成功后，控制面按网页消息的原顺序给每条上行消息加 4 字节大端长度（最高位标记文本帧）。二进制帧仍是 RFB；反向不分帧。文本帧只有以下用途：
+
+- `save`：软键盘要借用 CLIPBOARD，orbd 在转发后面的 RFB 剪贴板通知之前取一次原件。`restore`、连接断开或最后一次借用过去 3 秒，若仍是 Xvnc 持有就归还；新复制或主动清空优先。PRIMARY 不参与。
+- `put:` 后跟 UTF-8 文字：本机粘贴或「发送到桌面」，由 orbd 持有新文字。超过 WS 单帧上限（含前缀 1 MiB）时先发 `forget` 取消借用，再按原样走 noVNC，不代管。
+- 只在内存保管一份，不记历史，随显示进程冻结和恢复，显示重建时消失。原件最多 64 个目标、所有格式合计 16 MiB，按原类型和位宽提供，包括图片、富文本和文件列表。支持双向 INCR（分块传输）；同一份原件不重复取。超限只记录上限，不记内容。
+- 首次借用先等原应用交出全部格式，最多 500 毫秒。超时、超限或带密码提示（如 `x-kde-passwordManagerHint`）时不备份，继续输入，归还时不再用网页的文字替代。X11 没有通用的密码或过期时间字段，无标记的定时清空内容无法区分。
+
 ### Profile 的三种选用方式（`BrowserProfileMode`）
 
 建线程（`CreateThreadRequest.profileMode`）与切换（`OrbDesktopProfilePut.profileMode`）都带这个枚举，缺省 `exclusive`：

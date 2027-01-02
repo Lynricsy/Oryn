@@ -52,8 +52,11 @@ class FakeRfb extends EventTarget {
 vi.mock("@novnc/novnc", () => ({ default: FakeRfb }));
 
 class FakeSocket extends EventTarget {
+	static OPEN = 1;
+	readyState = 1;
 	static instances: FakeSocket[] = [];
 	binaryType = "blob";
+	send = vi.fn();
 	close = vi.fn();
 	readonly url: string;
 	constructor(url: string) {
@@ -119,7 +122,7 @@ describe("openDesktopSession", () => {
 		const { target, onStatus, rfb, ws } = await connected();
 		expect(ticketCalls).toBe(1);
 		expect(ws.url).toBe(
-			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1`,
+			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&clipboard=1`,
 		);
 		expect(ws.url).toBe(desktopSocketUrl("orb-abc", "tk/1"));
 		expect(ws.binaryType).toBe("arraybuffer");
@@ -153,7 +156,7 @@ describe("openDesktopSession", () => {
 			desktopSocketUrl("orb-abc", "tk/1"),
 		);
 		expect(desktopSocketUrl("orb-abc", "tk/1", "r3s7q2ab")).toBe(
-			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&screen=r3s7q2ab`,
+			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&screen=r3s7q2ab&clipboard=1`,
 		);
 		const target = document.createElement("div");
 		openDesktopSession(
@@ -164,7 +167,7 @@ describe("openDesktopSession", () => {
 		);
 		await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
 		expect(FakeSocket.instances[0]?.url).toBe(
-			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&screen=r3s7q2ab`,
+			`ws://${location.host}/api/v1/orbs/orb-abc/desktop/ws?ticket=tk%2F1&screen=r3s7q2ab&clipboard=1`,
 		);
 	});
 
@@ -188,6 +191,26 @@ describe("openDesktopSession", () => {
 		await vi.waitFor(() => expect(rfbs).toHaveLength(1));
 		expect(rfbs[0]?.viewOnly).toBe(true);
 		expect(rfbs[0]?.resizeSession).toBe(false);
+	});
+
+	it("新版桌面先备份再借用，归还时不拿网页缓存的纯文本覆盖桌面", async () => {
+		const { s, rfb, ws } = await connected();
+		ws.dispatchEvent(new MessageEvent("message", { data: "clipboard=1" }));
+		rfb.dispatchEvent(new CustomEvent("connect"));
+		const taken = s.offer("你好");
+		expect(ws.send).toHaveBeenCalledWith("save");
+		expect(rfb.clipboardPasteFrom).toHaveBeenCalledWith("你好");
+		FakeRfb.messages.extendedClipboardProvide(rfb._sock);
+		await taken;
+		s.paste("旧文字", true);
+		expect(ws.send).toHaveBeenLastCalledWith("restore");
+		expect(rfb.clipboardPasteFrom).toHaveBeenCalledTimes(1);
+		s.paste("明确发送");
+		expect(ws.send).toHaveBeenLastCalledWith("put:明确发送");
+		s.setViewOnly(true);
+		expect(s.offer("不应发送")).toBeNull();
+		expect(s.paste("不应发送")).toBe(false);
+		expect(ws.send).toHaveBeenCalledTimes(3);
 	});
 
 	it("paste / sendKey 透传；只读时不发键", async () => {
