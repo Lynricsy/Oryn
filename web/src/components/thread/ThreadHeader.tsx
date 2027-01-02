@@ -48,6 +48,7 @@ import { boxThreadLabel } from "../boxes/box-model";
 import { PrChip, prRepoLabel } from "../github/PrChip";
 import { ChromeLead, ChromeTail } from "../layout/WindowControls";
 import { RailToggle, TOGGLE_FLAT } from "../rail/RailToggle";
+import { HeaderRecovery } from "../recovery/HeaderRecovery";
 import { ScheduleChip, ScheduleRunChip } from "../schedule/ScheduleChip";
 import { Badge, ProjectBadge, StatusDot } from "../ui/data";
 import { Icon } from "../ui/icons";
@@ -850,6 +851,7 @@ export const ThreadHeader = memo(function ThreadHeader({
 			)}
 			{/* 状态胶囊：放不下时横向滚动，不挤标题 */}
 			<div className="focus-inset flex h-[26px] min-w-0 shrink items-center gap-x-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] empty:hidden [&::-webkit-scrollbar]:hidden">
+				{editing === null && <HeaderRecovery threadId={threadId} />}
 				{editing === null && (thread?.publicShares ?? 0) > 0 && (
 					// 有未撤销的公开链接：中性徽标，点开分享对话框管理；窄页头只留地球图标，把宽度让给标题。
 					// 读屏名固定为「已公开」（与宽页头上看得见的字一致），链接数量在悬停提示里

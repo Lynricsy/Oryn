@@ -1694,6 +1694,7 @@
 			"other": "the model request failed",
 			"attempts_one": " ({{count}} failure in a row)",
 			"attempts_other": " ({{count}} failures in a row)",
+			"recoveredOnce": "Recovered automatically: {{reason}}",
 			"recovered_one": "Recovered automatically: {{reason}} ({{count}} time)",
 			"recovered_other": "Recovered automatically: {{reason}} ({{count}} times)"
 		},
@@ -2485,6 +2486,104 @@
 			"savedNoFreshSession": "Plan saved to {{path}}, but no fresh session was started ({{reason}})",
 			"approvedNotDispatched": "Plan approved, but execution did not start ({{reason}}). The plan stays pinned to the session; send a message to continue.",
 			"rejected": "Plan dismissed; still in plan mode"
+		}
+	},
+	"recovery": {
+		"tomorrow": "{{time}} tomorrow",
+		"day": "{{day}} {{time}}",
+		"leftMinutes_one": "{{count}} min left",
+		"leftMinutes_other": "{{count}} min left",
+		"leftHours_one": "{{count}} h left",
+		"leftHours_other": "{{count}} h left",
+		"leftHoursMinutes": "{{h}} h {{m}} min left",
+		"tag": {
+			"waiting": "No quota yet",
+			"waking": "Waking",
+			"queued": "Queued",
+			"offline": "Env offline",
+			"out": "Out of quota",
+			"signIn": "Sign-in needed",
+			"signedIn": "{{name}} signed in",
+			"balance": "Low balance",
+			"budget": "Spend limit",
+			"unreadable": "Quota unreadable",
+			"unsafe": "May repeat",
+			"environment": "Env won't start"
+		},
+		"title": {
+			"waiting": "Resumes {{when}}",
+			"retryAt": "Retrying {{when}}",
+			"retryAbout": "Retrying {{when}}",
+			"noTime": "Time not set yet",
+			"queued": "Resumes when it's your turn",
+			"resuming": "Resuming now",
+			"signedOut": "{{name}} is signed out",
+			"signedIn": "Continue this task?",
+			"later": "Back {{when}}",
+			"unknown": "Unknown reset time",
+			"tried": "Tried 3 times, still no quota",
+			"timeout": "No quota after a full day",
+			"balance": "Top up to continue",
+			"budget": "Raise the limit to continue",
+			"unsafe": "Last step may have run",
+			"unsent": "May not have been sent",
+			"environment": "Fix the environment first",
+			"ownerStopped": "Not waiting"
+		},
+		"sub": {
+			"checking": "Checking",
+			"account": "Checking account",
+			"key": "Checking new key",
+			"back": "Quota is back",
+			"signIn": "Then we'll ask you",
+			"later": "Won't auto-resume",
+			"unreadable": "Check URL and access",
+			"unsent": "Check recent messages",
+			"stoppedAt": "Stopped {{when}}"
+		},
+		"line": {
+			"waiting": "{{when}}",
+			"retryAt": "{{when}}",
+			"retryAbout": "{{when}}",
+			"queued": "Resumes next",
+			"resuming": "Resuming"
+		},
+		"short": {
+			"queued": "Next",
+			"resuming": "Now"
+		},
+		"fail": {
+			"quota": "Model quota used up",
+			"signedOut": "{{name}} signed out",
+			"tookOver": "{{reason}}, stopped waiting"
+		},
+		"action": {
+			"stop_waiting": "Stop waiting",
+			"change_role": "Switch role",
+			"retry": "Retry",
+			"login": "Sign in",
+			"continue": "Continue",
+			"settings": "Open settings",
+			"view_previous": "View last step",
+			"view_environment": "View env",
+			"view_budget": "View spend"
+		},
+		"pickRole": "Who should continue?",
+		"current": "In use",
+		"send": "Stop waiting & send",
+		"seeCard": "{{tag}}, show the card",
+		"confirmRetry": "The last step may run again. Retry anyway?",
+		"confirmRetryAction": "Retry anyway",
+		"toast": {
+			"notStopped": "Status just changed. Nothing was stopped.",
+			"running": "The next turn is already running. Not stopped.",
+			"stopRun": "Stop this turn",
+			"notRetried": "Status just changed. Not retried.",
+			"notSwitched": "Status just changed. Role not switched.",
+			"noModel": "{{name}} has no available model. Role not switched.",
+			"notStarted": "Switched to {{name}}, but couldn't resume.",
+			"notContinued": "Status just changed. Not resumed.",
+			"continueFailed": "Couldn't resume. Try again."
 		}
 	},
 	"rewind": {

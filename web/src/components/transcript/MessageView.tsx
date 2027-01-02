@@ -79,6 +79,7 @@ import { previewKind } from "../../lib/preview-kind";
 import { conclusionText } from "../../lib/pull-detail";
 import { normalizeQuote, splitLeadingQuote } from "../../lib/quote";
 import { splitReaction } from "../../lib/reaction";
+import type { Recovery } from "../../lib/recovery";
 import { readSpotlightText } from "../../lib/spotlight";
 import { imageRefOf, isSvg, useImageSources } from "../../lib/svg-image";
 import { isCoordinatorThread } from "../../lib/thread-kind";
@@ -132,6 +133,8 @@ import { useMarkdownEmbeds } from "../embeds";
 import { EMPTY_ATOMS } from "../embeds/atoms";
 import { FileRef } from "../embeds/FileRef";
 import { Markdown } from "../markdown/Markdown";
+import { type Held, HeldCard } from "../recovery/HeldCard";
+import { failText } from "../recovery/view";
 import { ReportReview } from "../review/ReportReview";
 import { ReviewNow } from "../review/ReviewNow";
 import { useOptionTiles } from "../thread/AskPicture";
@@ -2523,6 +2526,8 @@ function AssistantMessage({
 	reacts,
 	latest,
 	retry,
+	held,
+	dropped,
 	tail,
 }: {
 	message: JsonRecord;
@@ -2536,6 +2541,8 @@ function AssistantMessage({
 	/** 回应一条用户消息的回复：第一个正文块开头的 Emoji 已挂到那条消息上，不进正文。 */
 	reacts?: boolean;
 	retry?: ModelRetry;
+	held?: Held;
+	dropped?: Recovery;
 	tail?: TurnTail;
 }) {
 	const { t } = useTranslation();
@@ -2765,6 +2772,18 @@ function AssistantMessage({
 						</Callout>
 					) : retry?.recovered ? (
 						<RecoveredErrors errors={retry.errors} />
+					) : held || dropped ? (
+						<QuietErrors
+							icon="alert"
+							text={
+								held
+									? failText(held.recovery, t)
+									: t("recovery.fail.tookOver", {
+											reason: t("recovery.fail.quota"),
+										})
+							}
+							errors={retry?.errors ?? [error ?? ""]}
+						/>
 					) : (
 						<ModelError
 							message={error ?? ""}
@@ -2780,8 +2799,12 @@ function AssistantMessage({
 					state={tail.state}
 				/>
 			)}
-			{!live && turn && (
+			{/* 在等额度、停下等主人定：这一轮还没收场，不写用量 */}
+			{!live && turn && !held && (
 				<TurnMeta turn={turn} entryId={entryId} latest={latest} />
+			)}
+			{!live && stop === "error" && (
+				<HeldCard threadId={ctx.threadId} held={held} />
 			)}
 		</div>
 	);
@@ -2897,26 +2920,51 @@ function ModelError({
 	);
 }
 
-/** 自动重试后已经恢复的模型错误：一行淡色说明，点开看原文。 */
+/** 自动重试后已经恢复的模型错误。 */
 function RecoveredErrors({ errors }: { errors: readonly string[] }): ReactNode {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
 	const kind = modelErrorKind(errors.at(-1) ?? "") ?? "other";
+	const reason = t(`transcript.modelError.${kind}`);
 	return (
-		<div data-testid="recovered-errors">
+		<QuietErrors
+			icon="restart"
+			testId="recovered-errors"
+			text={
+				errors.length === 1
+					? t("transcript.modelError.recoveredOnce", { reason })
+					: t("transcript.modelError.recovered", {
+							reason,
+							count: errors.length,
+						})
+			}
+			errors={errors}
+		/>
+	);
+}
+
+/** 不算出错的失败：一行淡色说明，点开看原文。 */
+function QuietErrors({
+	icon,
+	text,
+	errors,
+	testId = "quiet-errors",
+}: {
+	icon: IconName;
+	text: string;
+	errors: readonly string[];
+	testId?: string;
+}): ReactNode {
+	const [open, setOpen] = useState(false);
+	return (
+		<div data-testid={testId}>
 			<button
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen((v) => !v)}
 				className="flex min-h-7 max-w-full items-center gap-2 rounded-md text-left text-[12.5px] text-faint hover:text-fg"
 			>
-				<Icon name="restart" size={14} className="shrink-0" />
-				<span>
-					{t("transcript.modelError.recovered", {
-						reason: t(`transcript.modelError.${kind}`),
-						count: errors.length,
-					})}
-				</span>
+				<Icon name={icon} size={14} className="shrink-0" />
+				<span>{text}</span>
 				<Icon
 					name="chevronRight"
 					size={12}
@@ -3213,6 +3261,8 @@ export function MessageView({
 	reacts,
 	latest,
 	retry,
+	held,
+	dropped,
 	tail,
 }: {
 	message: JsonRecord;
@@ -3234,6 +3284,10 @@ export function MessageView({
 	reacts?: boolean;
 	/** 助手消息：挂在它上面的连续失败与是否已恢复（见 `retry-errors.ts`）。 */
 	retry?: ModelRetry;
+	/** 助手消息：最后那条失败还在等额度、或停下等主人定，下面挂一张卡。 */
+	held?: Held;
+	/** 助手消息：主人接手了、不再等的那次失败。 */
+	dropped?: Recovery;
 	/** 助手消息：它是某一轮的末尾（见 `turn-tail.ts`）。 */
 	tail?: TurnTail;
 }): ReactNode {
@@ -3261,6 +3315,8 @@ export function MessageView({
 					reacts={reacts}
 					latest={latest}
 					retry={retry}
+					held={held}
+					dropped={dropped}
 					tail={tail}
 				/>
 			);

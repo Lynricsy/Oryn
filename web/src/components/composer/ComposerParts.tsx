@@ -35,11 +35,14 @@ export function SendKey({
 	title,
 	disabled,
 	waiting = false,
+	text,
 	onClick,
 }: {
 	label: string;
 	title?: string;
 	disabled: boolean;
+	/** 发出去会连带做的事，写在键上（「不等了，发送」） */
+	text?: string | undefined;
 	/** 已发出、还没应答：转圈 */
 	waiting?: boolean;
 	onClick: () => void;
@@ -52,8 +55,14 @@ export function SendKey({
 			disabled={disabled}
 			aria-busy={waiting}
 			onClick={onClick}
-			className="ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none"
+			data-wordy={text ? "" : undefined}
+			className={`ml-1.5 inline-flex h-8 ${text ? "gap-1.5 px-2.5" : "w-8"} shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg shadow-xs transition-[scale,filter,opacity] duration-150 ease-out hover:brightness-110 active:scale-95 disabled:pointer-events-none disabled:opacity-60 disabled:shadow-none`}
 		>
+			{text && (
+				<span className="whitespace-nowrap font-medium text-xs transition-opacity duration-150 starting:opacity-0">
+					{text}
+				</span>
+			)}
 			{waiting ? (
 				<Spinner size={14} />
 			) : (
@@ -79,7 +88,7 @@ export function ComposerToolRow({
 	children: ReactNode;
 }): ReactNode {
 	return (
-		<div className="flex items-start gap-0.5 px-3 pb-2">
+		<div className="group/tools flex items-start gap-0.5 px-3 pb-2">
 			{attach && (
 				<div className="flex h-8 shrink-0 items-center">
 					{attach}
@@ -90,11 +99,14 @@ export function ComposerToolRow({
 				</div>
 			)}
 			<div
-				className={`@container flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 ${attach ? "" : "pl-2"}`}
+				className={`@container flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 group-has-data-wordy/tools:flex-nowrap group-has-data-wordy/tools:overflow-hidden ${attach ? "" : "pl-2"}`}
 			>
 				{children}
 			</div>
-			<div className="flex h-8 shrink-0 items-center">{expand}</div>
+			{/* 手机上键上写了字就先让出放大 */}
+			<div className="flex h-8 shrink-0 items-center group-has-data-wordy/tools:max-sm:hidden">
+				{expand}
+			</div>
 			{keys}
 		</div>
 	);

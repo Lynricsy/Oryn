@@ -72,6 +72,21 @@ export function revealEntry(threadId: string, target: RevealTarget): boolean {
 	return revealers.get(threadId)?.(target) ?? false;
 }
 
+const enders = new Map<string, () => void>();
+
+/** Transcript 挂载时登记「回到最新」；返回注销函数。 */
+export function registerEnder(threadId: string, fn: () => void): () => void {
+	enders.set(threadId, fn);
+	return () => {
+		if (enders.get(threadId) === fn) enders.delete(threadId);
+	};
+}
+
+/** 滑到最新一条（页头的等额度小标点了看卡）。 */
+export function revealEnd(threadId: string): void {
+	enders.get(threadId)?.();
+}
+
 /** revealWhenReady 的重试间隔与默认时限 */
 const RETRY_MS = 120;
 const RETRY_LIMIT_MS = 10_000;

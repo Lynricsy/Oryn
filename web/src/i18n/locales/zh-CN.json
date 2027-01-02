@@ -1694,6 +1694,7 @@
 			"other": "模型请求失败",
 			"attempts_one": "（已连续失败 {{count}} 次）",
 			"attempts_other": "（已连续失败 {{count}} 次）",
+			"recoveredOnce": "{{reason}}，已自动恢复",
 			"recovered_one": "{{reason}} {{count}} 次，已自动恢复",
 			"recovered_other": "{{reason}} {{count}} 次，已自动恢复"
 		},
@@ -2485,6 +2486,104 @@
 			"savedNoFreshSession": "计划已保存到 {{path}}，但没有开启新会话（{{reason}}）",
 			"approvedNotDispatched": "计划已批准，但没有开始执行（{{reason}}）。计划仍固定在会话里，发条消息即可继续。",
 			"rejected": "已驳回计划，仍处于计划模式"
+		}
+	},
+	"recovery": {
+		"tomorrow": "明天 {{time}}",
+		"day": "{{day}} {{time}}",
+		"leftMinutes_one": "还要等 {{count}} 分钟",
+		"leftMinutes_other": "还要等 {{count}} 分钟",
+		"leftHours_one": "还要等 {{count}} 小时",
+		"leftHours_other": "还要等 {{count}} 小时",
+		"leftHoursMinutes": "还要等 {{h}} 小时 {{m}} 分",
+		"tag": {
+			"waiting": "等额度",
+			"waking": "叫醒中",
+			"queued": "排队",
+			"offline": "环境没连上",
+			"out": "额度用完",
+			"signIn": "等你登录",
+			"signedIn": "{{name}} 已登录",
+			"balance": "余额不足",
+			"budget": "花费到上限",
+			"unreadable": "读不到额度",
+			"unsafe": "怕重复",
+			"environment": "环境启动不了"
+		},
+		"title": {
+			"waiting": "约{{pad}}{{when}} 接着做",
+			"retryAt": "到{{pad}}{{when}} 再试",
+			"retryAbout": "约{{pad}}{{when}} 再试",
+			"noTime": "时间还没定",
+			"queued": "轮到就接着做",
+			"resuming": "马上接着做",
+			"signedOut": "{{name}} 登录失效了",
+			"signedIn": "要接着做吗？",
+			"later": "{{when}} 才恢复",
+			"unknown": "不知道什么时候恢复",
+			"tried": "试了三次还是不够",
+			"timeout": "等了一天还没恢复",
+			"balance": "充值后才能接着做",
+			"budget": "调高上限才能接着做",
+			"unsafe": "上一步可能已经执行",
+			"unsent": "没确认上有没有发出去",
+			"environment": "修好环境才能接着做",
+			"ownerStopped": "不等了"
+		},
+		"sub": {
+			"checking": "正在查",
+			"account": "换了账号，还没查到额度",
+			"key": "换了密钥，还没查到额度",
+			"back": "额度恢复了",
+			"signIn": "登录后再问你",
+			"later": "超过一天，不自动接着做",
+			"unreadable": "检查地址和读取权限",
+			"unsent": "先看看最后几条消息",
+			"stoppedAt": "{{when}} 停的"
+		},
+		"line": {
+			"waiting": "约{{pad}}{{when}} 接着做",
+			"retryAt": "到{{pad}}{{when}} 再试",
+			"retryAbout": "约{{pad}}{{when}} 再试",
+			"queued": "轮到就接着做",
+			"resuming": "马上接着做"
+		},
+		"short": {
+			"queued": "轮到就做",
+			"resuming": "马上"
+		},
+		"fail": {
+			"quota": "模型额度用完了",
+			"signedOut": "{{name}} 登录失效",
+			"tookOver": "{{reason}}，没再等"
+		},
+		"action": {
+			"stop_waiting": "停止等待",
+			"change_role": "换角色",
+			"retry": "手动重试",
+			"login": "去登录",
+			"continue": "继续",
+			"settings": "去设置",
+			"view_previous": "查看上一步",
+			"view_environment": "查看环境",
+			"view_budget": "查看花费"
+		},
+		"pickRole": "换谁接着做",
+		"current": "现在用的",
+		"send": "不等了，发送",
+		"seeCard": "{{tag}}，看那张卡",
+		"confirmRetry": "上一步可能会再做一遍，还要重试吗？",
+		"confirmRetryAction": "仍然重试",
+		"toast": {
+			"notStopped": "状态刚变了，没停成",
+			"running": "已经在跑下一轮，没有停",
+			"stopRun": "停这一轮",
+			"notRetried": "状态刚变了，没重试",
+			"notSwitched": "状态刚变了，没换成",
+			"noModel": "{{name}} 没有能用的模型，没换成",
+			"notStarted": "已换成 {{name}}，但没能接着做",
+			"notContinued": "状态刚变了，没接着做",
+			"continueFailed": "没接着做成，再试一次"
 		}
 	},
 	"rewind": {
