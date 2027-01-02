@@ -1,4 +1,4 @@
-/** 开着弹窗时来了通知：不盖住弹窗里能点的；放不下就先收着，关掉弹窗再出。 */
+/** 开着弹窗时来了通知：不盖住弹窗里能点的；放不下就先收着，关掉弹窗再出。整屏的层不收着，照常出。 */
 import { expect, type Page, test } from "@playwright/test";
 
 const toast = (page: Page) => page.locator("#toast-layer-notify [role=status]");
@@ -55,7 +55,7 @@ const covered = (page: Page) =>
 test("手机横屏：快速作答上面来了通知，换到右下，「先跳过」、关闭和通知都点得到", async ({
 	page,
 }) => {
-	test.skip(test.info().project.name !== "touch", "手机");
+	test.skip(!test.info().project.use.hasTouch, "手机");
 	await page.setViewportSize({ width: 844, height: 390 });
 	await quick(page);
 	await notify(page, "ntf_land");
@@ -70,7 +70,7 @@ test("手机横屏：快速作答上面来了通知，换到右下，「先跳�
 test("手机横屏：弹窗上下都占满时通知先收着，关掉弹窗再出，从那时起算时间", async ({
 	page,
 }) => {
-	test.skip(test.info().project.name !== "touch", "手机");
+	test.skip(!test.info().project.use.hasTouch, "手机");
 	await page.setViewportSize({ width: 844, height: 390 });
 	await quick(page);
 	// 第二件长，占满上下
@@ -97,4 +97,74 @@ test("竖屏、电脑：通知还在原来的地方", async ({ page }) => {
 	await page.waitForTimeout(300);
 	expect((await toast(page).boundingBox())?.y).toBeLessThan(80);
 	expect(await covered(page)).toEqual([]);
+});
+
+/** 占满整屏的层：怎么打开、顶上哪个按钮要点得到。 */
+const FULL: Record<string, { open(page: Page): Promise<void>; head: string }> =
+	{
+		放大编辑: {
+			head: "收起",
+			open: async (page) => {
+				await page.goto("/t/T-0193a1b2-0000-7000-8000-00000000a001");
+				const expand = page.getByRole("button", { name: "放大编辑" }).first();
+				const input = page.locator('textarea, [contenteditable="true"]').last();
+				await expect(input).toBeVisible();
+				if (!(await expand.isVisible())) await input.click();
+				await expand.click();
+			},
+		},
+		环境抽屉: {
+			head: "关闭",
+			open: async (page) => {
+				await page.goto("/stats/orbs");
+				await page.locator("[data-orb-row]").first().click();
+			},
+		},
+	};
+
+for (const [name, { open, head }] of Object.entries(FULL))
+	for (const [dir, width, height] of [
+		["竖屏", 390, 844],
+		["横屏", 844, 390],
+	] as const)
+		test(`手机整屏的层（${name}，${dir}）：通知照常出、到点收，顶上的按钮点得到`, async ({
+			page,
+		}) => {
+			test.skip(!test.info().project.use.hasTouch, "手机");
+			await page.setViewportSize({ width, height });
+			await open(page);
+			const layer = page.locator('[aria-modal="true"]').last();
+			await expect(layer).toBeVisible();
+			await page.waitForTimeout(600);
+			await notify(page, "ntf_full");
+			await expect(toast(page)).toBeVisible({ timeout: 1500 });
+			await page.waitForTimeout(300);
+			await expect(toast(page)).toBeVisible();
+			expect(await covered(page)).toEqual([]);
+			await expect(toast(page)).toHaveCount(0, { timeout: 9000 });
+			await notify(page, "ntf_full_2");
+			await expect(toast(page)).toBeVisible();
+			await layer.getByRole("button", { name: head }).first().click();
+			await expect(layer).toHaveCount(0);
+		});
+
+test("滚出弹窗、看不见的不算：命令面板下面空着就放下面", async ({ page }) => {
+	test.skip(!test.info().project.use.hasTouch, "手机");
+	await page.goto("/inbox");
+	await expect(
+		page.locator('[data-inbox-section="you"] li').first(),
+	).toBeVisible();
+	await page.keyboard.press("Control+k");
+	const panel = page.locator('[aria-modal="true"]').last();
+	await expect(panel.getByRole("option").first()).toBeVisible();
+	await page.waitForTimeout(500);
+	// 列表比面板长，滚出去的几行正好落在通知要放的地方
+	const end = await panel.evaluate((e) => e.getBoundingClientRect().bottom);
+	const rows = await panel
+		.getByRole("option")
+		.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().bottom));
+	expect(Math.max(...rows)).toBeGreaterThan(end + 200);
+	await notify(page, "ntf_palette");
+	await expect(toast(page)).toBeVisible();
+	expect((await toast(page).boundingBox())?.y).toBeGreaterThan(end);
 });

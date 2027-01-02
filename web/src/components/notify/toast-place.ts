@@ -1,30 +1,83 @@
 /**
- * 通知放在哪儿：平时在右上。开着弹窗、会盖住里面能点的东西时换到右下；两处都盖就先收着，关掉弹窗再出。
+ * 通知放在哪儿：平时在右上。开着弹窗、会盖住里面看得见又能点的东西时换到右下；两处都盖就先收着，关掉弹窗再出。
+ * 占满整屏的层（放大编辑、看图、手机上的抽屉）不收着：人会在里面待很久，照常出，挑压得最少的一处，先让开顶上那排按钮。
  * 按实际位置判断，不认是哪个弹窗、哪种屏幕。
  */
 import { type RefObject, useLayoutEffect, useState } from "react";
 import { modalHosts, watchModals } from "../../lib/modal";
+import { keyboardInset } from "../../lib/viewport";
 
-export type ToastPlace = "top" | "bottom" | "held";
+/** `under`：顶上那排按钮的下面。 */
+export type ToastPlace = "top" | "under" | "bottom" | "held";
+type Spot = Exclude<ToastPlace, "held">;
+
+interface Box {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+}
 
 const CONTROLS =
 	'a[href], button, input, textarea, select, label, [role="button"], [role="menuitem"], [role="option"], [contenteditable="true"]';
-/** 盖住一个东西超过这么多，就不好点了；整屏的遮罩、大输入框压到一角不算 */
+/** 挨着边、只露一条线的不算 */
+const EDGE = 4;
+/** 写字的大框压到一角不碍事；盖住超过这么多才算 */
 const BLOCKED = 1 / 3;
+/** 占到视口这么多算整屏 */
+const FULL = 0.9;
+/** 和最上面那个控件顶边差这么多以内的算同一排：返回、关闭都在这一排 */
+const HEAD_ROW = 40;
 
-/** `box` 会不会让 `el` 点不到。 */
-function blocks(box: DOMRect, el: Element): boolean {
-	const r = el.getBoundingClientRect();
-	const w = Math.min(box.right, r.right) - Math.max(box.left, r.left);
-	const h = Math.min(box.bottom, r.bottom) - Math.max(box.top, r.top);
-	return w > 0 && h > 0 && w * h > r.width * r.height * BLOCKED;
+const area = (b: Box) =>
+	Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
+
+const meet = (a: Box, b: Box): Box => ({
+	left: Math.max(a.left, b.left),
+	top: Math.max(a.top, b.top),
+	right: Math.min(a.right, b.right),
+	bottom: Math.min(a.bottom, b.bottom),
+});
+
+const shows = (b: Box) => b.right - b.left > EDGE && b.bottom - b.top > EDGE;
+
+/** `host` 里露在外面的控件各占哪儿：滚出去的、被裁掉的不算。 */
+function controlsIn(host: Element, screen: Box): Box[] {
+	const clips = new Map<Element, Box>();
+	const clipOf = (el: Element): Box => {
+		const known = clips.get(el);
+		if (known) return known;
+		const up =
+			el === host || !el.parentElement ? screen : clipOf(el.parentElement);
+		const open = getComputedStyle(el).overflow === "visible";
+		const own = open ? up : meet(up, el.getBoundingClientRect());
+		clips.set(el, own);
+		return own;
+	};
+	const out: Box[] = [];
+	for (const el of host.querySelectorAll(CONTROLS)) {
+		if (!el.parentElement || getComputedStyle(el).visibility !== "visible")
+			continue;
+		const seen = meet(clipOf(el.parentElement), el.getBoundingClientRect());
+		// 铺满整屏的是遮罩
+		if (shows(seen) && area(seen) < area(screen) * FULL) out.push(seen);
+	}
+	return out;
 }
 
 /** 弹窗里的，和右下角可能正有的操作提示。 */
-function controls(): Element[] {
-	const top = modalHosts().at(-1);
-	const hosts = [top, document.getElementById("toast-layer-actions")];
-	return hosts.flatMap((host) => [...(host?.querySelectorAll(CONTROLS) ?? [])]);
+function look(screen: Box): { controls: Box[]; full: boolean } {
+	const host = modalHosts().at(-1);
+	const tips = document.getElementById("toast-layer-actions");
+	const panel = host?.matches('[aria-modal="true"]')
+		? host
+		: host?.querySelector('[aria-modal="true"]');
+	return {
+		controls: [host, tips].flatMap((x) => (x ? controlsIn(x, screen) : [])),
+		full:
+			!!panel &&
+			area(meet(screen, panel.getBoundingClientRect())) >= area(screen) * FULL,
+	};
 }
 
 /** `layer` 的样式按 `data-at` 定位；`shown` 是此刻有几条（有增减就重新放）。 */
@@ -38,31 +91,79 @@ export function useToastPlace(
 	useLayoutEffect(() => {
 		const el = layer.current;
 		if (!any || !el) return setPlace("top");
-		const settle = () => {
-			let to: ToastPlace = "top";
-			if (modalHosts().length > 0) {
-				const all = controls();
-				const fits = (at: ToastPlace) => {
-					el.dataset.at = at;
-					const box = el.getBoundingClientRect();
-					return !all.some((x) => blocks(box, x));
+		let frame = 0;
+		const boxAt = (at: Spot): Box => {
+			el.dataset.at = at;
+			return el.getBoundingClientRect();
+		};
+		const choose = (): ToastPlace => {
+			if (modalHosts().length === 0) return "top";
+			const now = el.dataset.at;
+			const screen = {
+				left: 0,
+				top: 0,
+				right: window.innerWidth,
+				bottom: window.innerHeight - keyboardInset(window),
+			};
+			const { controls, full } = look(screen);
+			if (full) {
+				const row = Math.min(...controls.map((c) => c.top)) + HEAD_ROW;
+				const cost = (at: Spot) => {
+					const box = boxAt(at);
+					let sum = 0;
+					for (const c of controls) {
+						const hit = meet(box, c);
+						if (!shows(hit)) continue;
+						// 顶上那排一个都不压，剩下的比谁压得少
+						sum += c.top < row ? 1000 : area(hit) / area(c);
+					}
+					return sum;
 				};
-				to = fits("top") ? "top" : fits("bottom") ? "bottom" : "held";
+				const spots: Spot[] = ["top", "under", "bottom"];
+				const costs = spots.map(cost);
+				return spots[costs.indexOf(Math.min(...costs))] ?? "top";
 			}
+			const fits = (at: Spot) => {
+				const box = boxAt(at);
+				return !controls.some((c) => {
+					const hit = meet(box, c);
+					if (!shows(hit)) return false;
+					return area(c) < area(box) * 2 || area(hit) > area(c) * BLOCKED;
+				});
+			};
+			// 已经在右下、还放得下就不挪
+			const spots: Spot[] =
+				now === "bottom" ? ["bottom", "top"] : ["top", "bottom"];
+			return spots.find(fits) ?? "held";
+		};
+		const settle = () => {
+			frame = 0;
+			const to = choose();
 			el.dataset.at = to;
 			setPlace(to);
 		};
+		const later = () => {
+			frame ||= requestAnimationFrame(settle);
+		};
+		// 弹窗滑进来、换一件长高以后，位置才定；按钮自己的悬停过渡不算
+		const moved = (e: Event) => {
+			if (!(e.target instanceof Element && e.target.closest(CONTROLS))) later();
+		};
 		settle();
-		const unwatch = watchModals(settle);
-		// 弹窗滑进来、换一件长高以后，位置才定
-		window.addEventListener("resize", settle);
-		document.addEventListener("animationend", settle);
-		document.addEventListener("transitionend", settle);
+		const unwatch = watchModals(later);
+		const view = window.visualViewport;
+		window.addEventListener("resize", later);
+		// iOS 弹出键盘只动 `visualViewport`
+		view?.addEventListener("resize", later);
+		document.addEventListener("animationend", moved);
+		document.addEventListener("transitionend", moved);
 		return () => {
+			cancelAnimationFrame(frame);
 			unwatch();
-			window.removeEventListener("resize", settle);
-			document.removeEventListener("animationend", settle);
-			document.removeEventListener("transitionend", settle);
+			window.removeEventListener("resize", later);
+			view?.removeEventListener("resize", later);
+			document.removeEventListener("animationend", moved);
+			document.removeEventListener("transitionend", moved);
 		};
 	}, [layer, any, shown]);
 	return place;

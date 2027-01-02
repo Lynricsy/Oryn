@@ -103,7 +103,7 @@ export function NotificationToasts(): ReactNode {
 				<section
 					ref={layer}
 					aria-label={t("notify.toastRegion")}
-					className={`pointer-events-none fixed data-[at=held]:invisible data-[at=bottom]:top-auto! data-[at=bottom]:bottom-[calc(max(var(--safe-bottom),var(--kb-inset))+0.75rem)] data-[at=bottom]:pt-0! ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
+					className={`pointer-events-none fixed data-[at=held]:invisible data-[at=under]:top-14! data-[at=bottom]:top-auto! data-[at=bottom]:bottom-[calc(max(var(--safe-bottom),var(--kb-inset))+0.75rem)] data-[at=bottom]:pt-0! ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
 				>
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />

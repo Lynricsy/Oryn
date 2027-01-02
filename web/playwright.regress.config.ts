@@ -28,6 +28,7 @@ const WEBKIT = [
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",
 	"touch-stall.e2e.ts",
+	"toast-dialog.e2e.ts",
 ];
 const touch = {
 	viewport: { width: 390, height: 844 },
