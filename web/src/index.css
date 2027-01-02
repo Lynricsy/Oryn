@@ -3433,20 +3433,43 @@ main.pt-safe[data-safe-bleed] {
 	display: none;
 }
 
-/* 手机标题菜单（components/thread/CompactThreadHeader.tsx）：比普通玻璃更实的一层（底下是变暗的转录），白色内高光 + 大投影 */
+/* 手机标题菜单（components/thread/CompactThreadHeader.tsx）：比普通玻璃更实的一层（底下是变暗的转录），白色内高光 + 大投影；
+   里面同类的操作各放在一块纸面上，和操作面板（action-panel.css）同一种分法 */
 .title-menu {
 	border: 1px solid var(--glass-line);
-	background: color-mix(in oklab, var(--panel) 86%, transparent);
+	--tm-bg: color-mix(in oklab, var(--bg) 82%, var(--panel));
+	--tm-block: var(--panel);
+	background: color-mix(in oklab, var(--tm-bg) 92%, transparent);
 	-webkit-backdrop-filter: blur(24px) saturate(1.6);
 	backdrop-filter: blur(24px) saturate(1.6);
 	box-shadow:
 		inset 0 1px 0 var(--glass-hi),
 		var(--sh-xl);
 }
+.tm-block {
+	flex: none;
+	overflow: hidden;
+	border-radius: 16px;
+	background: var(--tm-block);
+	box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--text) 5%, transparent);
+}
+.tm-block:focus-visible,
+.tm-block > button:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+/* 行间细线从文字开始 */
+.tm-block > button + button::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto 38px;
+	height: 1px;
+	background: color-mix(in oklab, var(--text) 6%, transparent);
+}
 /* 减少透明：其余用工具类写的毛玻璃（遮罩、浮在图片上的角标与工具条）关掉模糊，半透明面板换成实色；遮罩保留压暗 */
 :where(:root[data-transparency="reduce"]) {
 	.title-menu {
-		background: var(--panel);
+		background: var(--tm-bg);
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
 	}
@@ -3467,6 +3490,10 @@ main.pt-safe[data-safe-bleed] {
 		) {
 		background-color: #12151c;
 	}
+}
+[data-theme="dark"] .title-menu {
+	--tm-bg: oklch(0.205 0.012 230);
+	--tm-block: oklch(0.262 0.014 230);
 }
 
 /*

@@ -6,7 +6,7 @@
  *
  * 标题菜单：顶部三个常用操作（归档、分享、会话树）；然后是带说明的状态行（运行环境、定时、公开链接、关联的 GitHub PR、
  * GitHub 任务状态），只在线程真有这些状态时出现；
- * 最后是其余操作，按「整理 / 派生 / 危险」分组。带子菜单的项在菜单里原地换页（顶部「返回」）。
+ * 最后是其余操作：常用的在外面，少用的收进「更多」。带子菜单的项在菜单里原地换页（顶部「返回」）。
  * 切到面板标签（`visible` 为假）时 iOS 原生页头让位。
  */
 
@@ -258,31 +258,30 @@ export function CompactThreadHeader({
 			row.native = { ...row.native, sub: { text: row.sub } };
 
 	const costItem = byKey.get("costUsage");
-	const groups: MenuItem[][] = [
+	// 原生菜单只有一层子页：自己带子页的（颜色、稍后提醒）不能放进来
+	const more = [
 		pick([
-			"rename",
 			"labels",
-			"color",
-			"pin",
 			"mute",
-			"snooze",
 			// 已有定时时由上面的状态行打开
 			...(schedule ? [] : ["schedule"]),
 		]),
 		[
-			...pick([
-				"find",
-				"questions",
-				"archiveShipped",
-				"fork",
-				"swapOrb",
-				"attachments",
-				"export",
-			]),
+			...pick(["swapOrb", "export"]),
 			...(costItem ? [{ ...costItem, hint: formatCost(cost) }] : []),
-			...pick(["link", "systemShare", "openInApp"]),
 		],
-		pick(["debug", "forgetMemory", "delete"]),
+		pick(["link", "systemShare", "openInApp"]),
+		pick(["debug", "forgetMemory"]),
+	].flatMap((group) => group.map((item, i) => ({ ...item, divider: i === 0 })));
+	const groups: MenuItem[][] = [
+		pick(["questions", "find"]),
+		pick(["rename", "pin", "snooze", "color"]),
+		[
+			...pick(["fork", "attachments"]),
+			{ key: "more", icon: "more", label: t("titleMenu.more"), children: more },
+		],
+		pick(["archiveShipped"]),
+		pick(["delete"]),
 	];
 
 	// 状态行：线程的状态再多也只挤在胶囊第二行，按 Space / 项目 / 运行环境 / 定时 / 公开 的顺序

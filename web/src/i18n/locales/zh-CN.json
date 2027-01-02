@@ -1902,6 +1902,7 @@
 		"label": "「{{title}}」的操作",
 		"runsOn": "运行在 {{name}}",
 		"envInfo": "查看环境信息",
+		"more": "更多",
 		"schedule": "定时",
 		"scheduleNext": "下次 {{when}}",
 		"publicLinks_one": "{{count}} 个公开链接有效",
