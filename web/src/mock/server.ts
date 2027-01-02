@@ -144,6 +144,7 @@ import { MockProjectTodos } from "./project-todos";
 import { MockProviderLogins } from "./provider-logins";
 import { buildMockProvidersOverview } from "./providers-overview";
 import { MockRecap } from "./recap";
+import { RecoveryDemo } from "./recovery";
 import { MockRelayQuotas } from "./relay-quotas";
 import { MockRepo } from "./repo";
 import { MockReviews } from "./reviews";
@@ -1375,6 +1376,13 @@ export class MockServer {
 		inputNote: openInputNote,
 		suggestions: () => this.patrol.upcoming(),
 	});
+	/** 等额度的演示（`oryn.mock.recovery`）。 */
+	readonly recovery = new RecoveryDemo({
+		thread: (id) => this.threads.get(id),
+		upsert: (thread) => this.upsertThread(thread),
+		append: (id, message) => this.appendEntry(id, message as Json),
+		resume: (id) => void this.resumeRecovery(id),
+	});
 	/** 事项（M49）：写入后推 `work_items.changed`。 */
 	readonly workItems = new MockWorkItems({
 		threads: this.threads,
@@ -1836,54 +1844,8 @@ export class MockServer {
 		try {
 			if (globalThis.localStorage?.getItem("oryn.debug") === "1")
 				(globalThis as { __orynMock?: MockServer }).__orynMock = this;
-			const phase = globalThis.localStorage?.getItem("oryn.mock.recovery");
-			const demo = this.threads.get(MAIN_THREAD);
-			if (demo && phase === "login_ready") {
-				demo.state = "error";
-				demo.recovery = {
-					id: "rec_login",
-					revision: 1,
-					phase: "stopped",
-					reason: phase,
-					provider: demo.model?.provider ?? "demo",
-					model: demo.model?.id ?? "demo",
-					since: Date.now(),
-					attempt: 0,
-					maxAttempts: 3,
-					wakeAttempts: 0,
-					actions: ["continue", "change_role"],
-				};
-			}
-			if (demo && (phase === "waiting" || phase === "stopped")) {
-				const since = Date.now();
-				const resumeAt =
-					since + (phase === "waiting" ? 2 * 60_000 : 3 * 86_400_000);
-				demo.state = "error";
-				demo.recovery = {
-					id: "rec_demo",
-					revision: 1,
-					phase,
-					reason: phase === "waiting" ? "quota" : "weekly",
-					provider: demo.model?.provider ?? "demo",
-					model: demo.model?.id ?? "demo",
-					role: demo.modelRole,
-					groupId: "demo",
-					window:
-						phase === "waiting"
-							? { label: "5 小时", windowMs: 18_000_000 }
-							: { label: "7 天", windowMs: 604_800_000 },
-					since,
-					resumeAt,
-					...(phase === "waiting" ? { checkAt: resumeAt } : {}),
-					attempt: 0,
-					maxAttempts: 3,
-					wakeAttempts: 0,
-					actions:
-						phase === "waiting"
-							? ["stop_waiting", "change_role"]
-							: ["change_role", "wait"],
-				};
-			}
+			const scene = globalThis.localStorage?.getItem("oryn.mock.recovery");
+			if (RecoveryDemo.knows(scene)) this.recovery.start(MAIN_THREAD, scene);
 		} catch {
 			// 无 localStorage
 		}
@@ -3910,32 +3872,40 @@ export class MockServer {
 			}
 			return json(results);
 		}
-		const stopRecovery = /^threads\/([^/]+)\/recovery\/stop$/.exec(p);
-		if (stopRecovery && m === "POST") {
-			const { id, revision } = await body();
-			const thread = this.threads.get(stopRecovery[1] ?? "");
-			if (!thread) return json({ code: "not_found", message: "thread" }, 404);
+		const recoveryPath = /^threads\/([^/]+)\/recovery\/(stop|role|retry)$/.exec(
+			p,
+		);
+		if (recoveryPath && m === "POST") {
+			const thread = this.threads.get(recoveryPath[1] ?? "");
+			if (!thread)
+				return json({ code: "not_found", message: "线程不存在" }, 404);
+			const { id, revision, role } = await body();
 			if (
 				typeof id !== "string" ||
-				!id ||
 				typeof revision !== "number" ||
 				!Number.isSafeInteger(revision) ||
 				revision < 1
 			)
 				return json(
-					{ code: "invalid_request", message: "等待标识或版本无效" },
+					{ code: "invalid_request", message: "需要登记编号与版本" },
 					400,
 				);
-			const { recovery, ...rest } = thread;
-			const stale = (code: string) => json({ code, message: code }, 409);
-			if (!recovery) return stale("recovery_gone");
-			if (id !== recovery.id) return stale("recovery_replaced");
-			if (!recovery.actions.includes("stop_waiting"))
-				return stale(
-					recovery.phase === "resuming" ? "recovery_sent" : "recovery_gone",
-				);
-			if (revision !== recovery.revision) return stale("recovery_changed");
-			this.upsertThread(rest);
+			const { recovery } = thread;
+			const no = (code: string) => json({ code, message: code }, 409);
+			if (!recovery) return no("recovery_gone");
+			if (id !== recovery.id) return no("recovery_replaced");
+			if (revision !== recovery.revision) return no("recovery_changed");
+			if (recovery.phase === "resuming" && recovery.actions.length === 0)
+				return no("recovery_sent");
+			if (recoveryPath[2] === "stop") {
+				if (recovery.phase === "stopped") return no("recovery_gone");
+				this.recovery.to(thread.id, "owner_stopped");
+			} else if (recoveryPath[2] === "retry") this.recovery.go(thread.id);
+			else {
+				const pick = resolveMockRole(typeof role === "string" ? role : "");
+				if (!pick) return no("model_unavailable");
+				this.recovery.go(thread.id, String(role), pick.model);
+			}
 			return new Response(null, { status: 204 });
 		}
 		const refsMatch = /^threads\/([^/]+)\/refs\/resolve$/.exec(p);
@@ -7841,6 +7811,7 @@ export class MockServer {
 		opts?: { resume?: boolean; guided?: boolean },
 	) {
 		const d = this.delay;
+		if (!opts?.resume) this.recovery.takeOver(threadId);
 		const t = this.threads.get(threadId);
 		if (!t) return;
 		if (parseTurnShip(text)) this.reviews.delivering.add(threadId);
@@ -8265,6 +8236,21 @@ export class MockServer {
 		});
 		this.commit(threadId, mid2, this.appendEntry(threadId, msg2));
 		await this.finishTurn(threadId, text);
+	}
+
+	/** 额度恢复、换了角色、手动重试之后接着写：停一会儿才有第一个字。 */
+	private async resumeRecovery(threadId: string) {
+		this.setTurn(threadId, "");
+		this.frame(threadId, { type: "agent_start" });
+		await sleep(this.delay * 50);
+		await this.runTextReply(
+			threadId,
+			[
+				"接着做。重连现在固定等 2 秒，我改成从 1 秒开始、每次翻倍、最多 30 秒，再加一点随机，免得大家同时连回来。",
+				"改动只在 `src/realtime/socket.ts` 一处，连上以后等待时间归零。",
+				"测试补了三条：等待时间按顺序翻倍、到 30 秒封顶、连上以后从头算。三条都过了。",
+			].join("\n\n"),
+		);
 	}
 
 	/** 一轮的收尾：agent_end、prompt_result、线程回到空闲，再推一次输入框预测。 */

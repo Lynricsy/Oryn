@@ -55,7 +55,7 @@ it("登录聚合关闭后单卡仍可继续，旧卡不能重复触发", async (
 	expect((await read()).recovery?.phase).toBe("waiting");
 });
 
-it("旧卡不能停掉新一轮，停止等待后读取不到旧登记", async () => {
+it("旧卡不能停掉新一轮，停止等待后留一条主人停的", async () => {
 	vi.stubGlobal("localStorage", {
 		getItem: (key: string) => (key === "oryn.mock.recovery" ? "waiting" : null),
 	});
@@ -80,7 +80,11 @@ it("旧卡不能停掉新一轮，停止等待后读取不到旧登记", async (
 	expect(await stop(r.id, r.revision + 1)).toBe(409);
 	expect(await stop("old", r.revision)).toBe(409);
 	expect(await stop(r.id, r.revision)).toBe(204);
-	expect((await read()).recovery).toBeUndefined();
+	const left = (await read()).recovery;
+	expect(left?.reason).toBe("owner_stopped");
+	expect(left?.actions).toEqual(["change_role", "retry"]);
+	// 已经停了，同一张旧卡再点不会又做一遍
+	expect(await stop(r.id, r.revision)).toBe(409);
 });
 
 it("额度等待与周窗停下的可用操作不同，切回普通样例不保留旧进度", async () => {
