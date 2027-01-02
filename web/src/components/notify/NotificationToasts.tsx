@@ -1,10 +1,10 @@
 /**
  * 应用内通知 toast（M5 计划 6.3）：右上角玻璃卡片，6s 自动消失（计时在通知 store 里）。
  * 点正文 → 跳到它的 `url` 并按 `readTargetOf` 标已读（有没保存的内容或开着弹窗时先确认）；× 只关闭。挂在 AppShell，
- * 弹窗开着时也能操作（`ToastLayer`）。
+ * 弹窗开着时也能操作（`ToastLayer`），不盖住弹窗里能点的（`toast-place.ts`）。
  * 最上面一张的右上角与屏幕圆角同心（`.dc-tr`，离边 12px），其余保持令牌圆角。
  */
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useIntentNavigation } from "../../lib/intent";
 import { leaveThen } from "../../lib/leave-page";
@@ -23,6 +23,7 @@ import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { ToastLayer, useToastFocusReturn } from "../ui/ToastLayer";
 import { kindIcon } from "./NotificationBell";
+import { useToastPlace } from "./toast-place";
 
 function Toast({ n }: { n: AppNotification }) {
 	const { t } = useTranslation();
@@ -90,12 +91,19 @@ export function NotificationToasts(): ReactNode {
 	const toasts = useNotifications((s) => s.toasts);
 	// 手机上放到页头（48px，Bot 的头像页头 88px）下面：横幅停留 6 秒，不能挡住返回、标题和视图按钮
 	const compact = useBreakpoint() === "compact";
+	const layer = useRef<HTMLElement>(null);
+	const held = useToastPlace(layer, toasts) === "held";
+	useLayoutEffect(() => {
+		notificationsStore.getState().holdToasts(held);
+		return () => notificationsStore.getState().holdToasts(false);
+	}, [held]);
 	return (
 		<ToastLayer id="toast-layer-notify">
 			{toasts.length > 0 && (
 				<section
+					ref={layer}
 					aria-label={t("notify.toastRegion")}
-					className={`pointer-events-none fixed ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
+					className={`pointer-events-none fixed data-[at=held]:invisible data-[at=under]:top-14! data-[at=bottom]:top-auto! data-[at=bottom]:bottom-[calc(max(var(--safe-bottom),var(--kb-inset))+0.75rem)] data-[at=bottom]:pt-0! ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
 				>
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />

@@ -272,7 +272,7 @@ func (f *fakeOrbs) Do(_ context.Context, orbID string, req *http.Request) (*http
 	return o.serve(req)
 }
 
-func (f *fakeOrbs) DialDesk(_ context.Context, orbID, screen string) (net.Conn, error) {
+func (f *fakeOrbs) DialDesk(_ context.Context, orbID, screen string, clipboard bool) (*orbs.DeskConn, error) {
 	f.mu.Lock()
 	err, peer := f.dialErr[orbID], f.deskPeer
 	f.dialed = append(f.dialed, orbID+" "+screen)
@@ -283,13 +283,13 @@ func (f *fakeOrbs) DialDesk(_ context.Context, orbID, screen string) (net.Conn, 
 	a, b := net.Pipe()
 	if peer != nil {
 		peer <- b
-		return a, nil
+		return &orbs.DeskConn{Conn: a, Clipboard: clipboard, DisplayID: "display-a"}, nil
 	}
 	go func() {
 		defer b.Close()
 		_, _ = io.Copy(b, b)
 	}()
-	return a, nil
+	return &orbs.DeskConn{Conn: a}, nil
 }
 
 func (f *fakeOrbs) CancelReclaim(context.Context, string) {}

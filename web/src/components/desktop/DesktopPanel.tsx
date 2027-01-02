@@ -26,8 +26,7 @@
  * 桌面 → 本机只在弹层里点「复制到本机」时写入。不读、不写本机剪贴板的任何自动同步。
  * 舞台上的 Ctrl/⌘+V 总是在桌面里粘贴，但只在本机剪贴板的文字比上次粘贴时变了才先发过去：
  * 不然桌面里复制的内容、弹层刚发过去的文字，一按 Ctrl+V 就被本机剪贴板里的旧内容覆盖；本机剪贴板没有文字时也照常粘贴。
- * 这份记录跟着每条 VNC 连接（换屏、断线重连都重新记）：Xvnc 在发剪贴板的那条连接断开时就释放 CLIPBOARD，
- * 重连后桌面剪贴板已经空了，同一段本机文字必须重新发。
+ * 同一显示实例重连沿用记录，避免旧文字覆盖桌面刚复制的图片。显示重建、换屏或旧版重连则重新记。
  * 弹层「发送到桌面」之后的那一次 Ctrl/⌘+V 只记下本机剪贴板、不发送，粘贴的是弹层里的文字。
  *
  * 软键盘打开时临时按「适应」缩放，远端分辨率不随键盘高度抖动。
@@ -536,11 +535,12 @@ function DesktopView({
 	const attemptRef = useRef(0);
 	const [kbOpen, setKbOpen] = useState(false);
 	const [remoteClip, setRemoteClip] = useState<string | null>(null);
-	// 本机 → 桌面的去重（见文件头「剪贴板」），每条会话一份：seen = 这条连接上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过
+	// 本机 → 桌面的去重：seen = 上次粘贴时本机剪贴板里的文字；hold = 弹层刚发送过。
 	const localClip = useRef<{ seen: string | null; hold: boolean }>({
 		seen: null,
 		hold: false,
 	});
+	const managedScreen = useRef<string | null>(null);
 	/** 远端剪贴板里现在是什么（这条连接上知道的），软键盘借它贴汉字后还原 */
 	const remoteText = useRef<string | null>(null);
 	/** 当前窗口是终端，软键盘贴字时要换一个粘贴键 */
@@ -552,11 +552,12 @@ function DesktopView({
 			new Typer({
 				key: (sym, down) => sessionRef.current?.sendKey(sym, down),
 				offer: (text) => {
-					// 下次按 Ctrl+V 要重新带上本机的内容
+					if (managedScreen.current)
+						return sessionRef.current?.offer(text, remoteText.current) ?? null;
 					localClip.current.seen = null;
 					return sessionRef.current?.offer(text) ?? null;
 				},
-				restore: (text) => void sessionRef.current?.paste(text),
+				restore: (text) => void sessionRef.current?.paste(text, true),
 				clipboard: () => remoteText.current,
 				terminal: () => inTerminal.current,
 			}),
@@ -634,10 +635,19 @@ function DesktopView({
 		if (!want || gaveUp || !el) return;
 		let alive = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		const previous = managedScreen.current;
+		const previousClip = localClip.current;
+		managedScreen.current = null;
 		const s = openDesktopSession(
 			el,
 			orb.id,
 			{
+				onManagedClipboard: (displayId) => {
+					if (!alive || !displayId) return;
+					managedScreen.current = `${frameKey}/${displayId}`;
+					if (previous === managedScreen.current)
+						localClip.current = previousClip;
+				},
 				onStatus: (st, code) => {
 					if (!alive) return;
 					setStatus(st);
@@ -647,6 +657,7 @@ function DesktopView({
 						attemptRef.current = 0;
 						setCloseCode(undefined);
 					} else if (st === "closed") {
+						typer.stop();
 						setCloseCode(code);
 						if (code !== undefined && FATAL.has(code)) return;
 						const n = attemptRef.current;
@@ -675,7 +686,7 @@ function DesktopView({
 		s.setViewOnly(!prefs.current.control);
 		s.setScale(prefs.current.scale);
 		s.setFocusOnClick(!prefs.current.kbActive);
-		// 新连接：Xvnc 已在上一条连接断开时释放了它发过去的剪贴板
+		// 新连接不沿用上次的去重记录，兼容断线后会清空剪贴板的旧版桌面。
 		localClip.current = { seen: null, hold: false };
 		remoteText.current = null;
 		sessionRef.current = s;
@@ -829,38 +840,49 @@ function DesktopView({
 		const onBeforePaste = (e: Event) => {
 			if (forDesktop(e)) e.preventDefault();
 		};
+		const onBlur = () => {
+			pasteKey = "none";
+			typer.cancelPaste();
+		};
 		const onPaste = (e: ClipboardEvent) => {
 			if (!forDesktop(e)) return;
 			const text = e.clipboardData?.getData("text/plain") ?? "";
 			e.preventDefault();
 			const s = sessionRef.current;
 			if (!s) return;
-			const clip = localClip.current;
-			if (clip.hold) clip.hold = false;
-			else if (text && text !== clip.seen) {
-				if (!s.paste(text)) return;
-				remoteText.current = text;
-				typer.forget();
-			}
-			clip.seen = text;
-			// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
-			// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
 			const key = pasteKey;
 			pasteKey = "none";
-			if (key === "ctrl") {
+			const send = () => {
+				if (s !== sessionRef.current || !prefs.current.control) return;
+				const clip = localClip.current;
+				if (clip.hold) clip.hold = false;
+				else if (text && text !== clip.seen) {
+					if (!s.paste(text)) return;
+					remoteText.current = text;
+					typer.forget();
+				}
+				clip.seen = text;
+				// Ctrl+V：远端已按着 Ctrl，补发 V 完成粘贴；
+				// ⌘+V：⌘ 在远端是 Alt，先松开它再按 Ctrl+V；没有快捷键：完整按一次 Ctrl+V
+				if (key === "ctrl") {
+					s.sendKey(keysymOf("v"));
+					return;
+				}
+				if (key === "meta") s.sendKey(KEYSYM.Alt_L, false);
+				s.sendKey(KEYSYM.Control_L, true);
 				s.sendKey(keysymOf("v"));
-				return;
-			}
-			if (key === "meta") s.sendKey(KEYSYM.Alt_L, false);
-			s.sendKey(KEYSYM.Control_L, true);
-			s.sendKey(keysymOf("v"));
-			s.sendKey(KEYSYM.Control_L, false);
+				s.sendKey(KEYSYM.Control_L, false);
+			};
+			if (managedScreen.current) typer.paste(send, s.pauseInput);
+			else send();
 		};
+		window.addEventListener("blur", onBlur);
 		stage.addEventListener("keydown", onKeyDown, true);
 		stage.addEventListener("keyup", onKeyUp, true);
 		document.addEventListener("beforepaste", onBeforePaste);
 		document.addEventListener("paste", onPaste);
 		return () => {
+			window.removeEventListener("blur", onBlur);
 			stage.removeEventListener("keydown", onKeyDown, true);
 			stage.removeEventListener("keyup", onKeyUp, true);
 			document.removeEventListener("beforepaste", onBeforePaste);

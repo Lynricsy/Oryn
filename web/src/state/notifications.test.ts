@@ -83,6 +83,21 @@ afterEach(() => {
 const s = () => notificationsStore.getState();
 
 describe("通知 store", () => {
+	it("先收着的不计时；放出来时已读的不再弹，其余从那时起算", () => {
+		s().onNotification(note({ id: "a", threadId: "T-a" }));
+		s().holdToasts(true);
+		s().onNotification(note({ id: "b", threadId: "T-b" }));
+		vi.advanceTimersByTime(TOAST_MS * 3);
+		expect(s().toasts.map((n) => n.id)).toEqual(["a", "b"]);
+		s().onRead({ threadId: "T-a" });
+		s().holdToasts(false);
+		expect(s().toasts.map((n) => n.id)).toEqual(["b"]);
+		vi.advanceTimersByTime(TOAST_MS - 1);
+		expect(s().toasts).toHaveLength(1);
+		vi.advanceTimersByTime(1);
+		expect(s().toasts).toEqual([]);
+	});
+
 	it("页面可见：进列表、未读 +1、弹 toast，6s 后自动消失", () => {
 		const n = note();
 		s().onNotification(n);

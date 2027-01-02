@@ -10,6 +10,8 @@
 @custom-variant motion-safe (&:where(:root:not([data-motion="reduce"]) *));
 /* 不能点：原生 disabled，或 Button 带原因时的 data-dim（保留焦点与悬停，好显示原因） */
 @custom-variant dim (&:is(:disabled, [data-dim]));
+/* 答完等着撤回的卡里只有图能点：选项不再有悬停、按下的样子 */
+@custom-variant live (&:not([data-ask-rest] *));
 
 /* Nerd Font 符号（omp 标题卡图标等私有区字形）：只覆盖私有区，出现时才下载 */
 @font-face {

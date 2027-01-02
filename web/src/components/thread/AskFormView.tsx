@@ -166,7 +166,7 @@ function ChoiceIndicator({
 			} ${
 				checked
 					? "border-accent bg-accent text-accent-fg"
-					: "border-border-strong bg-panel group-hover:border-muted"
+					: "border-border-strong bg-panel live:group-hover:border-muted"
 			}`}
 		>
 			{checked &&
@@ -343,8 +343,8 @@ function ChoiceFieldView({
 								checked
 									? "border-accent bg-accent-soft/80 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--brand)_20%,transparent)]"
 									: error
-										? "border-err/40 bg-panel/75 hover:border-err/70 hover:bg-hover/65"
-										: "border-border/90 bg-panel/75 hover:border-border-strong hover:bg-hover/65"
+										? "border-err/40 bg-panel/75 live:hover:border-err/70 live:hover:bg-hover/65"
+										: "border-border/90 bg-panel/75 live:hover:border-border-strong live:hover:bg-hover/65"
 							}`}
 						>
 							<label
@@ -412,7 +412,7 @@ function ChoiceFieldView({
 						className={`group flex cursor-text items-center gap-2.5 rounded-lg border px-3 py-2 transition-[background-color,border-color,box-shadow] duration-150 focus-within:ring-2 focus-within:ring-accent/25 ${
 							otherChecked
 								? "border-accent bg-accent-soft/80 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--brand)_20%,transparent)]"
-								: "border-border/80 border-dashed bg-panel/55 hover:border-border-strong hover:bg-hover/55"
+								: "border-border/80 border-dashed bg-panel/55 live:hover:border-border-strong live:hover:bg-hover/55"
 						}`}
 					>
 						<ChoiceIndicator multi={field.multi} checked={otherChecked} />

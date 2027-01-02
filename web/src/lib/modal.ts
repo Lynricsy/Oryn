@@ -24,6 +24,8 @@ export function onToastClose(target: EventTarget | null): boolean {
 let owner: Element | null = null;
 /** 各模态里最近一次有焦点的元素 */
 const lastFocus = new WeakMap<HTMLElement, HTMLElement>();
+/** 打开、关闭模态时都叫一声的 */
+const watchers = new Set<() => void>();
 /** 等全部模态关闭的回调 */
 const waiting = new Set<() => void>();
 
@@ -95,10 +97,12 @@ export function pushModal(host: HTMLElement): () => void {
 	}
 	stack.push(host);
 	applyInert();
+	for (const run of watchers) run();
 	return () => {
 		const i = stack.lastIndexOf(host);
 		if (i >= 0) stack.splice(i, 1);
 		applyInert();
+		for (const run of watchers) run();
 		if (stack.length > 0) {
 			refocusModal();
 			return;
@@ -133,6 +137,12 @@ export function whenModalsClosed(run: () => void): void {
 
 export function isTopModal(host: HTMLElement): boolean {
 	return stack[stack.length - 1] === host;
+}
+
+/** 打开、关闭任何模态时调用；返回撤销函数。 */
+export function watchModals(run: () => void): () => void {
+	watchers.add(run);
+	return () => watchers.delete(run);
 }
 
 /** 当前打开的模态宿主（栈底到栈顶）。 */
