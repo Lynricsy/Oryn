@@ -11734,11 +11734,13 @@
 		"deleteHintHosted": "托管仓库（全部分支、标签和提交）、Webhook、定时任务、Agent 配置和项目记忆永久删除。线程保留，但不再属于这个项目",
 		"memory": {
 			"title": "项目记忆",
-			"archived": "归档不改变记忆开关：开着的，已存的内容仍会在后台整理并发给模型。要停下，先取消归档、关掉记忆再归档，或关总开关。"
+			"archived": "归档不改变记忆开关：开着的，已存的内容仍会在后台整理并发给模型。要停下，先取消归档、关掉记忆再归档，或关总开关。",
+			"hint": "关掉后不写也不读，在跑的要重启才停",
+			"tip": "重新打开后，关着的时候聊过的线程再有新消息，那段对话也会写进去。"
 		},
 		"autoResume": {
-			"title": "agent 崩溃后自动续跑",
-			"hint": "回合中途 agent 进程崩溃、自动重启后，接着把被打断的一轮跑完；每轮至多一次。不想让有副作用的工具在不确定状态下重来时关掉。",
+			"title": "崩溃后自动续跑",
+			"hint": "接着跑完被打断的一轮，有副作用的工具可能重复执行",
 			"inherit": "继承全局",
 			"inheritWith": "继承全局（{{value}}）",
 			"on": "开",
@@ -11746,7 +11748,7 @@
 		},
 		"github": {
 			"noneTitle": "仓库不在 GitHub 上",
-			"noneBody": "把仓库地址改成 https://github.com/<owner>/<repo>，这里就能设置事件回流、触发规则与推送门禁。",
+			"noneBody": "把仓库地址改成 https://github.com/<owner>/<repo>，这里就能设置哪些消息转给线程、触发规则，和推送前的检查。",
 			"editRepo": "改仓库地址"
 		},
 		"untrusted": {
@@ -11865,9 +11867,8 @@
 		"empty": "还没有项目。项目把仓库、环境与脚本绑在一起。",
 		"agentConfig": {
 			"title": "Agent 配置",
-			"hint": "只对本项目的 orb 生效，目录结构与仓库里的 .omp/ 相同（rules/、skills/、mcp.json、config.yml、agents/、prompts/ 等）。同名项优先于仓库自带的 .omp/ 和全局 Agent 配置；对新 orb 与下次唤醒生效。",
-			"secretHint": "不要把令牌直接写进文件：在「密钥与环境变量」里建一个环境变量模式的密钥，然后在 mcp.json 里写 ${变量名}。",
-			"pushHint": "用 oryn config push --project <项目名> 从本机目录导入。"
+			"hint": "只对这个项目的 orb 生效，目录和仓库里的 .omp/ 一样。同名的优先于仓库自带的和全局的；新 orb 和下次唤醒时生效。也可以在本机用 oryn config push --project <项目名> 导入。",
+			"secretHint": "令牌别写进文件：<secrets>建成环境变量</secrets>，再用 <code>${变量名}</code> 引用"
 		},
 		"ssh": {
 			"title": "SSH 主机",
@@ -12891,9 +12892,11 @@
 			"moved": "原仓库可能已转走。改地址，或从 GitHub 重新选择。",
 			"connect": "先连接 GitHub",
 			"listen": {
-				"reviews": "评审意见回流",
-				"comments": "评论回流",
-				"ci": "CI 失败回流"
+				"title": "转给线程",
+				"tip": "线程关联的 PR 收到这些时，发进那个线程，让它接着处理。",
+				"reviews": "审查意见",
+				"comments": "评论",
+				"ci": "CI 失败"
 			},
 			"bindStatus": {
 				"not_found": "我的账号读不到 {{repo}}：仓库不存在，或这个账号没有访问权限。",
@@ -12906,13 +12909,11 @@
 		"triggers": {
 			"title": "触发规则",
 			"new": "新建",
-			"empty": "还没有触发规则。规则命中时会新建线程，issue 内容作为数据块附在提示词后面。",
+			"empty": "还没有触发规则",
 			"paused": "已停用",
 			"runCount": "已触发 {{n}} 次",
 			"lastRun": "最近 {{when}}",
 			"enable": "启用「{{name}}」",
-			"edit": "编辑「{{name}}」",
-			"delete": "删除「{{name}}」",
 			"deleteConfirm": "删除触发规则「{{name}}」？",
 			"deleteConfirmBody": "已建出的线程不受影响。",
 			"newTitle": "新建触发规则",
@@ -12940,9 +12941,9 @@
 			"prompt": "提示词",
 			"promptHint": "可用变量 {{vars}}；issue 的标题、正文、作者、标签与触发评论会作为数据块附在提示词后面。",
 			"startFrom": "从预设开始",
-			"presetGates": "这个预设附带推送 / 开 PR 门禁配置，应用后会替换本项目当前的门禁。",
-			"presetGatesApply": "把门禁应用到本项目",
-			"presetGatesApplied": "门禁已应用",
+			"presetGates": "这个预设还带着推送和开 PR 前的检查，用上后会替换本项目现在的。",
+			"presetGatesApply": "把检查也用到本项目",
+			"presetGatesApplied": "检查已用到本项目",
 			"sectionDrivers": "谁能驱动",
 			"drivers": {
 				"label": "驱动者",
@@ -12980,22 +12981,30 @@
 			"maxDurationHint": "到点中止当前回合并通知你；留空表示不限时。",
 			"maxDurationNone": "不限时",
 			"releasePrefix": "版本提交前缀",
-			"releasePrefixHint": "只处理 head 提交信息以它开头的 workflow run。"
+			"releasePrefixHint": "只处理 head 提交信息以它开头的 workflow run。",
+			"tip": "规则命中时新建线程，issue 内容附在提示词后面。",
+			"more": "「{{name}}」的更多操作"
 		},
 		"gates": {
-			"title": "推送 / 开 PR 门禁",
-			"intro": "由出站代理强制执行：推送或开 PR 前，agent 必须先用 github_prepare 跑完下面的命令并通过。",
-			"push": "推送门禁",
-			"pr": "PR 门禁",
-			"fixCmd": "修复命令",
-			"fixCmdHint": "比如格式化；产生的改动会并入 HEAD 提交。",
-			"checkCmd": "检查命令",
-			"checkCmdHint": "推送前运行，限时 600 秒。",
-			"testCmd": "测试命令",
-			"testCmdHint": "开 PR 前再运行，限时 3600 秒。",
-			"prHeadings": "PR 正文必需的二级标题",
-			"prHeadingsHint": "每行一个，不含 ##。",
-			"requireClosingRef": "PR 正文须含 Fixes / Closes / Resolves #N"
+			"title": "推送和开 PR 前先检查",
+			"push": "推送前",
+			"pushTip": "没通过就推不上去。除了发布任务，也不能直接推默认分支。正在跑的线程下次推送就按这个来。",
+			"pr": "开 PR 前",
+			"prTip": "没通过就开不了 PR。除了下面的命令，还查 PR 正文。",
+			"steps": "按顺序跑",
+			"noCmd": "还没填命令",
+			"noCmdHint": "现在只查分支、作者和漏提交的改动",
+			"fixCmd": "修复",
+			"fixCmdHint": "改动会并进最后一个提交",
+			"checkCmd": "检查",
+			"checkCmdHint": "限时 10 分钟",
+			"testCmd": "测试",
+			"testCmdHint": "开 PR 前才跑，限时 1 小时",
+			"prBody": "PR 正文",
+			"prHeadings": "要有这些标题",
+			"prHeadingsHint": "每行一个二级标题，不用写 ##",
+			"requireClosingRef": "要关掉一个 issue",
+			"requireClosingRefHint": "写 Fixes、Closes 或 Resolves #N"
 		},
 		"task": {
 			"issue": {

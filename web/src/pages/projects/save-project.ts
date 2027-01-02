@@ -18,6 +18,27 @@ import {
 const isChanged = (e: unknown) =>
 	e instanceof ApiError && e.code === "project_changed";
 
+/** 点了就生效的开关：`body` 按最新的项目给出要发的字段；别处在这之后改过时重取一次再发。 */
+export async function patchProject(
+	project: Project,
+	body: (p: Project) => Schemas["ProjectPatch"],
+): Promise<Project> {
+	const params = { path: { id: project.id } };
+	const patch = (p: Project) =>
+		unwrap(
+			api.PATCH("/api/v1/projects/{id}", {
+				params,
+				body: { ...body(p), ifUpdatedAt: p.updatedAt },
+			}),
+		);
+	try {
+		return await patch(project);
+	} catch (e) {
+		if (!isChanged(e)) throw e;
+	}
+	return patch(await unwrap(api.GET("/api/v1/projects/{id}", { params })));
+}
+
 /** 返回保存后的项目；遇到冲突没有保存时是 undefined。`body` 按合并后的值给出要发的字段。 */
 export async function saveProject<T extends object>(
 	project: Project,

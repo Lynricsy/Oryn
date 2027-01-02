@@ -556,7 +556,7 @@ describe("GitHubTriggers", () => {
 		]);
 		fireEvent.click(
 			await screen.findByRole("button", {
-				name: T("github.triggers.edit").replace("{{name}}", TRIGGER.name),
+				name: (n) => n.startsWith(TRIGGER.name),
 			}),
 		);
 		const dialog = await screen.findByTestId("github-trigger-dialog");

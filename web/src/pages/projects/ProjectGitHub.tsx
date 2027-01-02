@@ -1,7 +1,7 @@
 /**
- * 项目页的「GitHub」卡片（M14 / M15）：仓库绑定状态、仓库 webhook 状态与事件回流开关。
- * 仓库地址不是 GitHub 且从未解析出仓库时不渲染。已绑定（我的账号能读到该仓库）时给出 hook 状态徽标与三个回流开关，改动即 PATCH 项目；
- * 开关下方是触发规则列表（`GitHubTriggers`）。
+ * 项目页的「GitHub」卡片（M14 / M15）：仓库绑定状态、仓库 webhook 状态与「转给线程」的开关。
+ * 仓库地址不是 GitHub 且从未解析出仓库时不渲染。已绑定（我的账号能读到该仓库）时给出 hook 状态徽标与三个开关（评审意见、评论、CI 失败），改动即 PATCH 项目；
+ * 下面是触发规则列表（`GitHubTriggers`）。
  * 未绑定时说明原因（M15 `bindStatus`：读不到、组织限制并给出申请批准的链接、需要 SSO 授权）；
  * 没有原因时按 OAuth App 与我的账号的连接情况给出下一步（去设置页配置 / 连接，或等待自动绑定）。
  */
@@ -17,6 +17,7 @@ import {
 	useGitHubStatus,
 } from "../../api/github-queries";
 import { qk } from "../../api/queries";
+import { SettingGroup, SettingRow } from "../../components/settings/SettingRow";
 import { Badge, Card, type Tone } from "../../components/ui/data";
 import { InfoTip } from "../../components/ui/InfoTip";
 import { Icon } from "../../components/ui/icons";
@@ -54,18 +55,23 @@ function ListenToggles({ project }: { project: Project }): ReactNode {
 		? save.variables
 		: (project.github?.listen ?? { reviews: true, comments: true, ci: true });
 	return (
-		<div className="flex flex-col gap-2">
+		<SettingGroup
+			title={t("github.project.listen.title")}
+			tip={t("github.project.listen.tip")}
+		>
 			{LISTEN_KEYS.map((k) => (
-				<Toggle
-					key={k}
-					checked={listen[k]}
-					busy={save.isPending}
-					onChange={(v) => save.mutate({ ...listen, [k]: v })}
-					label={t(`github.project.listen.${k}`)}
-				/>
+				<SettingRow key={k} title={t(`github.project.listen.${k}`)}>
+					<Toggle
+						hideLabel
+						checked={listen[k]}
+						busy={save.isPending}
+						onChange={(v) => save.mutate({ ...listen, [k]: v })}
+						label={t(`github.project.listen.${k}`)}
+					/>
+				</SettingRow>
 			))}
 			<ErrorText error={save.error} />
-		</div>
+		</SettingGroup>
 	);
 }
 
@@ -157,9 +163,9 @@ export function ProjectGitHubCard({
 	const hook = gh?.hookStatus;
 	return (
 		<Card title="GitHub" icon="github">
-			<div className="flex flex-col gap-3" data-testid="project-github">
+			<div className="flex flex-col" data-testid="project-github">
 				{gh?.bound ? (
-					<div className="flex flex-col gap-1">
+					<div className="flex flex-col gap-1 pb-3">
 						<p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
 							<span>
 								{t("github.project.bound")}{" "}

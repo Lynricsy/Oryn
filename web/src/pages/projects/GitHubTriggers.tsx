@@ -1,6 +1,6 @@
 /**
  * 项目 GitHub 卡片里的「触发规则」（M14 / M15）：GitHub 事件 → 新建线程。
- * 列表每行 = 名称、事件、已触发次数、最近触发、启停、编辑、删除；没有规则时一行说明。
+ * 列表每行 = 名称、事件、已触发次数、最近触发、启停；点行编辑，删除在菜单里；没有规则时一行说明。
  * 对话框（新建与编辑共用）分四段：
  * 1. 基本：预设按钮（新建时，`GET github/presets` 的 robomp 预设一键填满表单，带门禁的预设可顺手应用到本项目）、名称、事件、
  *    标签（仅「打标签」）、回帖线程链接、提示词（可套用本地提示词预设）；
@@ -30,7 +30,8 @@ import { BotTag, useBotOptions } from "../../components/assistant/bot-options";
 import { pickedModel } from "../../components/model-picker/ModelField";
 import { ModelPicker } from "../../components/model-picker/ModelPicker";
 import { ModelPickerPopover } from "../../components/model-picker/ModelPickerPopover";
-import { Badge, Callout, ListRow } from "../../components/ui/data";
+import { SettingGroup } from "../../components/settings/SettingRow";
+import { Badge, Callout } from "../../components/ui/data";
 import { Icon } from "../../components/ui/icons";
 import { ModelLogo } from "../../components/ui/ModelLogo";
 import {
@@ -39,6 +40,7 @@ import {
 	ErrorText,
 	Field,
 	IconButton,
+	Menu,
 	Radio,
 	Select,
 	TextArea,
@@ -216,83 +218,95 @@ function TriggerRow({
 	const enabled = update.isPending
 		? (update.variables.patch.enabled ?? trigger.enabled)
 		: trigger.enabled;
+	const remove = async () => {
+		if (
+			await confirmAction({
+				title: t("github.triggers.deleteConfirm", { name: trigger.name }),
+				body: t("github.triggers.deleteConfirmBody"),
+				action: t("common.delete"),
+				danger: true,
+			})
+		)
+			del.mutate(trigger.id);
+	};
 	return (
-		<li data-testid="github-trigger-row">
-			<ListRow
-				leading={
-					<span className="grid h-8 w-8 place-items-center rounded-md border border-border bg-raised text-muted">
-						<Icon name="bolt" size={15} />
+		<li
+			data-testid="github-trigger-row"
+			className="not-first:border-border not-first:border-t"
+		>
+			<div className="flex items-center gap-2 py-1">
+				<button
+					type="button"
+					onClick={onEdit}
+					className="-ml-2 flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors duration-150 hover:bg-hover"
+				>
+					<span className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-raised text-muted">
+						<Icon name="bolt" size={15} aria-hidden />
 					</span>
-				}
-				title={
-					<>
-						<span
-							className={`truncate font-medium ${enabled ? "" : "text-faint"}`}
-						>
-							{trigger.name}
-						</span>
-						{!enabled && <Badge>{t("github.triggers.paused")}</Badge>}
-					</>
-				}
-				meta={
-					<>
-						<span>
-							<EventText trigger={trigger} />
-						</span>
-						<BotTag botId={trigger.botId} />
-						<span>
-							{t("github.triggers.runCount", { n: trigger.runCount })}
-						</span>
-						{trigger.lastRunAt && (
-							<span>
-								{t("github.triggers.lastRun", {
-									when: formatRelative(trigger.lastRunAt),
-								})}
+					<span className="flex min-w-0 flex-1 flex-col gap-0.5">
+						<span className="flex min-w-0 items-center gap-1.5 text-sm">
+							<span
+								className={`truncate font-medium ${enabled ? "" : "text-faint"}`}
+							>
+								{trigger.name}
 							</span>
-						)}
-						<ErrorText error={update.error ?? del.error} />
-					</>
-				}
-				trailing={
-					<>
-						<Toggle
-							checked={enabled}
-							busy={update.isPending}
-							onChange={(v) =>
-								update.mutate({ id: trigger.id, patch: { enabled: v } })
-							}
-							label={
-								<span className="sr-only">
-									{t("github.triggers.enable", { name: trigger.name })}
+							{!enabled && <Badge>{t("github.triggers.paused")}</Badge>}
+						</span>
+						<span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted text-xs">
+							<span>
+								<EventText trigger={trigger} />
+							</span>
+							<BotTag botId={trigger.botId} />
+							<span>
+								{t("github.triggers.runCount", { n: trigger.runCount })}
+							</span>
+							{trigger.lastRunAt && (
+								<span>
+									{t("github.triggers.lastRun", {
+										when: formatRelative(trigger.lastRunAt),
+									})}
 								</span>
-							}
-						/>
+							)}
+						</span>
+					</span>
+				</button>
+				<Toggle
+					hideLabel
+					checked={enabled}
+					busy={update.isPending}
+					onChange={(v) =>
+						update.mutate({ id: trigger.id, patch: { enabled: v } })
+					}
+					label={t("github.triggers.enable", { name: trigger.name })}
+				/>
+				<Menu
+					items={[
+						{
+							key: "edit",
+							label: t("common.edit"),
+							icon: "edit",
+							onSelect: onEdit,
+						},
+						{
+							key: "delete",
+							label: t("common.delete"),
+							icon: "trash",
+							danger: true,
+							divider: true,
+							onSelect: () => void remove(),
+						},
+					]}
+					trigger={(p) => (
 						<IconButton
-							icon="edit"
-							label={t("github.triggers.edit", { name: trigger.name })}
-							onClick={onEdit}
-						/>
-						<IconButton
-							icon="trash"
-							label={t("github.triggers.delete", { name: trigger.name })}
+							icon="more"
+							label={t("github.triggers.more", { name: trigger.name })}
 							pending={del.isPending}
-							onClick={async () => {
-								if (
-									await confirmAction({
-										title: t("github.triggers.deleteConfirm", {
-											name: trigger.name,
-										}),
-										body: t("github.triggers.deleteConfirmBody"),
-										action: t("common.delete"),
-										danger: true,
-									})
-								)
-									del.mutate(trigger.id);
-							}}
+							{...p}
 						/>
-					</>
-				}
-			/>
+					)}
+				/>
+			</div>
+			<ErrorText error={update.error ?? del.error} />
 		</li>
 	);
 }
@@ -780,36 +794,38 @@ export function GitHubTriggers({ project }: { project: Project }): ReactNode {
 	const [editing, setEditing] = useState<GitHubTrigger | "new" | null>(null);
 	const list = triggers.data?.triggers ?? [];
 	return (
-		<div
-			data-testid={`github-triggers-${project.id}`}
-			className="flex flex-col gap-2"
-		>
-			<div className="flex items-center gap-2">
-				<h4 className="font-medium text-muted text-xs">
-					{t("github.triggers.title")}
-				</h4>
-				<span className="min-w-0 flex-1" />
-				<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
-					{t("github.triggers.new")}
-				</Button>
-			</div>
-			{triggers.isPending && <Skeleton variant="rows" count={2} />}
-			<LoadError query={triggers} />
-			{triggers.isSuccess && list.length === 0 && (
-				<EmptyLine>{t("github.triggers.empty")}</EmptyLine>
-			)}
-			{list.length > 0 && (
-				<ul className="-mx-2 flex flex-col">
-					{list.map((tr) => (
-						<TriggerRow
-							key={tr.id}
-							trigger={tr}
-							projectId={project.id}
-							onEdit={() => setEditing(tr)}
-						/>
-					))}
-				</ul>
-			)}
+		<div data-testid={`github-triggers-${project.id}`}>
+			<SettingGroup
+				title={t("github.triggers.title")}
+				tip={t("github.triggers.tip")}
+				action={
+					<Button size="sm" icon="plus" onClick={() => setEditing("new")}>
+						{t("github.triggers.new")}
+					</Button>
+				}
+			>
+				{triggers.isPending && <Skeleton variant="rows" count={2} />}
+				{triggers.error && (
+					<div className="pt-2">
+						<LoadError query={triggers} />
+					</div>
+				)}
+				{triggers.isSuccess && list.length === 0 && (
+					<EmptyLine>{t("github.triggers.empty")}</EmptyLine>
+				)}
+				{list.length > 0 && (
+					<ul className="flex flex-col">
+						{list.map((tr) => (
+							<TriggerRow
+								key={tr.id}
+								trigger={tr}
+								projectId={project.id}
+								onEdit={() => setEditing(tr)}
+							/>
+						))}
+					</ul>
+				)}
+			</SettingGroup>
 			{editing && (
 				<TriggerDialog
 					projectId={project.id}

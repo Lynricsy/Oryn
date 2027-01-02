@@ -1,5 +1,5 @@
 /**
- * 软键盘弹出后，把 `ref` 里正在写的输入框滚到键盘上面（留多少由它的 `scroll-margin-bottom` 定），再把被系统推走的页面归位。
+ * 软键盘弹出后，把 `ref`（用 `pb-page` 的滚动区）里正在写的输入框滚到键盘上面，再把被系统推走的页面归位。
  * iOS 会平移整个页面去露出输入框，贴底的条跟着离开键盘；滚动区自己让出键盘（`pb-page`）时不需要那段平移。
  */
 import { type RefObject, useEffect } from "react";

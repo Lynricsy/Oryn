@@ -290,6 +290,16 @@ button.rail-line:hover {
 .rail-page-in {
 	animation: rail-layer-in 0.24s cubic-bezier(0.22, 0.9, 0.3, 1);
 }
+/* 铺满整屏的一页退回：往点开时来的那边收走。减少动态效果时直接没了 */
+:root:not([data-motion="reduce"]) .rail-page-out {
+	animation: rail-page-out 0.18s ease-in forwards;
+}
+@keyframes rail-page-out {
+	to {
+		transform: translateX(24px);
+		opacity: 0;
+	}
+}
 /* 换页签时新的一页淡进来。只动透明度：里面有终端、内嵌页和固定定位的层 */
 .rail-tab-in {
 	animation: rail-tab-in 0.16s ease-out;

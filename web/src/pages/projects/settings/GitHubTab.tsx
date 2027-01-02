@@ -1,8 +1,8 @@
 /**
- * 项目设置「GitHub」（M24）：绑定状态、事件回流与触发规则（`ProjectGitHubCard`），以及推送 / 开 PR 门禁。
+ * 项目设置「GitHub」（M24）：绑定状态、转给线程的事件与触发规则（`ProjectGitHubCard`），以及推送、开 PR 前的检查。
  * 仓库不在 GitHub 上时只给说明和去「概览」改仓库地址的入口（条件与 `ProjectGitHubCard` 返回 null 时相同）。
  */
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import type { Project } from "../../../api/client";
@@ -12,8 +12,6 @@ import { ProjectGitHubCard } from "../ProjectGitHub";
 
 export function GitHubTab({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
-	// 门禁取消 = 换 key 还原为服务端值
-	const [rev, setRev] = useState(0);
 	if (!project.github && !project.repoUrl?.startsWith("https://github.com/"))
 		return (
 			<EmptyState icon="github" title={t("projectSettings.github.noneTitle")}>
@@ -31,11 +29,7 @@ export function GitHubTab({ project }: { project: Project }): ReactNode {
 	return (
 		<>
 			<ProjectGitHubCard project={project} />
-			<ProjectGatesCard
-				key={rev}
-				project={project}
-				onCancel={() => setRev((r) => r + 1)}
-			/>
+			<ProjectGatesCard project={project} />
 		</>
 	);
 }

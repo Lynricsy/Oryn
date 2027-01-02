@@ -62,10 +62,13 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 	if ((raw !== undefined && !tab) || (!tab && !compact))
 		return <Navigate to={`${base}/overview`} replace />;
 	const Body = tab ? TAB_BODY[tab] : undefined;
+	// Agent 页是一块占满窗口的编辑区：页面自己不滚
+	const fill = tab === "agent";
 	return (
 		<ProjectShell
 			project={project}
 			wide
+			fill={fill}
 			crumbs={[
 				{ label: t("projectSettings.title"), to: base },
 				...(tab ? [{ label: t(`projectSettings.tabs.${tab}`) }] : []),
@@ -73,18 +76,18 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 		>
 			<div
 				data-testid={compact ? undefined : "project-settings"}
-				className={
+				className={`project-settings ${fill ? "min-h-0 flex-1" : ""} ${
 					compact
-						? "project-settings"
-						: "project-settings grid items-start gap-5 min-[600px]:grid-cols-[11rem_minmax(0,1fr)]"
-				}
+						? ""
+						: `grid gap-5 min-[600px]:grid-cols-[11rem_minmax(0,1fr)] ${fill ? "grid-rows-[minmax(0,1fr)]" : "items-start"}`
+				}`}
 			>
 				{/* 变窄的第一帧排版早于 JS 收起导航：样式同时按宽度隐藏，免得表单先被压窄、文字折行，输入框的滚动位置跟着变 */}
 				{!compact && (
 					<nav
 						data-testid="project-settings-nav"
 						aria-label={t("projectSettings.nav")}
-						className="sticky top-0 flex flex-col gap-0.5 max-[600px]:hidden"
+						className={`flex flex-col gap-0.5 max-[600px]:hidden ${fill ? "min-h-0 overflow-y-auto" : "sticky top-0"}`}
 					>
 						{PROJECT_SETTINGS_TABS.map((k) => (
 							<NavLink
@@ -108,7 +111,9 @@ function ProjectSettings({ project }: { project: Project }): ReactNode {
 					</nav>
 				)}
 				{Body ? (
-					<div className="flex min-w-0 flex-col gap-3">
+					<div
+						className={`flex min-w-0 flex-col gap-3 ${fill ? "h-full min-h-0" : ""}`}
+					>
 						{/* 按项目重建：没存的字不能带到另一个项目里去 */}
 						<Body key={project.id} project={project} />
 					</div>

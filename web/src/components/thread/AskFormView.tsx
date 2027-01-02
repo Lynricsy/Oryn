@@ -348,7 +348,7 @@ function ChoiceFieldView({
 							}`}
 						>
 							<label
-								className={`flex items-start gap-2.5 px-3 py-2 ${opt.disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
+								className={`relative flex items-start gap-2.5 px-3 py-2 ${opt.disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
 							>
 								<input
 									type={field.multi ? "checkbox" : "radio"}

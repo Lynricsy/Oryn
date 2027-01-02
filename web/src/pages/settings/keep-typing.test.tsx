@@ -130,7 +130,7 @@ it.each<[string, readonly [string, string, ReactNode], string]>([
 		"[data-endpoint=embed] input:not([type=checkbox])",
 	],
 	["记忆重排端点", setting(<MemoryPage />), "[data-endpoint=rerank] input"],
-	["项目门禁", project("github"), "textarea"],
+	["推送前的检查", project("github"), "textarea"],
 	[
 		"托管仓库 Webhook",
 		project("overview", "prj_01JCZ000000000000000HOSTED"),

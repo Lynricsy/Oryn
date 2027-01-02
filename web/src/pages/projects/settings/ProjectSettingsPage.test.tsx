@@ -623,26 +623,22 @@ describe("项目设置：环境", () => {
 });
 
 describe("项目设置：Agent", () => {
-	const agentCard = async () =>
-		(
-			await screen.findByRole("heading", {
-				name: i18n.t("projectsPage.agentConfig.title"),
-			})
-		).closest("section") as HTMLElement;
-
-	it("列出该项目的配置；编辑保存走项目接口，写入警告逐条显示在卡片下", async () => {
+	it("列出该项目的配置；编辑保存走项目接口，写入警告逐条显示在下方", async () => {
 		kit.agentFiles = {
 			[ORYN.id]: { "mcp.json": "{}\n", "rules/a.md": "a\n" },
 			[CORE.id]: { "AGENTS.md": "core\n" },
 		};
 		mount(`/projects/${ORYN.id}/settings/agent`);
-		const card = await agentCard();
-		expect(card).toHaveTextContent(i18n.t("projectsPage.agentConfig.hint"));
-		expect(card).toHaveTextContent(
-			i18n.t("projectsPage.agentConfig.secretHint"),
+		const scope = within(
+			await screen.findByRole("region", {
+				name: i18n.t("projectsPage.agentConfig.title"),
+			}),
 		);
-		expect(card).toHaveTextContent(i18n.t("projectsPage.agentConfig.pushHint"));
-		const scope = within(card);
+		// 令牌该放哪：一步就到
+		expect(screen.getByRole("link", { name: "建成环境变量" })).toHaveAttribute(
+			"href",
+			`/projects/${ORYN.id}/settings/secrets`,
+		);
 		expect(await scope.findByText("rules")).toBeInTheDocument();
 		expect(scope.queryByText("AGENTS.md")).toBeNull();
 		// 不用点：默认打开第一个文件
@@ -653,7 +649,7 @@ describe("项目设置：Agent", () => {
 		});
 		fireEvent.click(scope.getByRole("button", { name: "保存" }));
 		expect(
-			await scope.findByText("mcp.json:2 — looks like a key"),
+			await screen.findByText("mcp.json:2 — looks like a key"),
 		).toBeInTheDocument();
 		expect(writesOnly()).toEqual([
 			[
@@ -676,13 +672,9 @@ describe("项目设置：Agent", () => {
 		];
 		mount(`/projects/${ORYN.id}/settings/agent`);
 		const toggle = await screen.findByRole("switch", {
-			name: i18n.t("memoryPage.projects.toggle", { name: ORYN.name }),
+			name: i18n.t("projectSettings.memory.title"),
 		});
-		expect(
-			screen.queryByRole("switch", {
-				name: i18n.t("memoryPage.projects.toggle", { name: CORE.name }),
-			}),
-		).toBeNull();
+		expect(toggle).not.toBeChecked();
 		fireEvent.click(toggle);
 		await waitFor(() =>
 			expect(writesOnly()).toEqual([

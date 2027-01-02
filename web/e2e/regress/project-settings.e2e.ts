@@ -3,6 +3,7 @@
  * 在窗口底边的框里打字时，条浮出来不盖住它。位置、贴边与收放过程 jsdom 测不出来。
  */
 import { expect, type Page, test } from "@playwright/test";
+import { notify } from "./notify";
 
 const SETTINGS = "/projects/prj_01JCZ0000000000000000ORYN/settings";
 const ENV = `${SETTINGS}/environment`;
@@ -221,61 +222,235 @@ test("不认 field-sizing 的浏览器：介绍有几行就露几行，改短了
 	expect((await size()).shown).toBeLessThan(40);
 });
 
-test("软键盘弹出：正在写的脚本框和保存条都整个露在键盘上面，框在条的上面", async ({
+/** 浏览器里没有软键盘：换上高度可以改的视觉视口，走和真机一样的 resize */
+function fakeKeyboard() {
+	const vv = Object.assign(new EventTarget(), {
+		height: innerHeight,
+		width: innerWidth,
+		scale: 1,
+		offsetTop: 0,
+		offsetLeft: 0,
+		pageTop: 0,
+		pageLeft: 0,
+	});
+	Object.defineProperty(window, "visualViewport", { value: vv });
+}
+
+for (const [where, url, name] of [
+	["环境页的脚本", ENV, "初始化脚本"],
+	["GitHub 页的检查命令", ENV.replace("environment", "github"), "检查"],
+] as const)
+	test(`软键盘弹出：${where}和保存条都整个露在键盘上面，框在条的上面`, async ({
+		page,
+		hasTouch,
+	}) => {
+		test.skip(!hasTouch, "只有触屏弹软键盘");
+		await page.addInitScript(fakeKeyboard);
+		await page.goto(url);
+		const box = page.getByRole("textbox", { name, exact: true });
+		await expect(box).toBeVisible();
+		// 上面的卡还在读数据时会变高
+		if (url === ENV) {
+			await expect(page.getByTestId("env-snapshots")).toContainText("份");
+			await expect(page.getByText(/存着 \d+ 份/)).toBeVisible();
+		} else await expect(page.getByTestId("github-trigger-row")).toBeVisible();
+		await box.evaluate((e) => {
+			e.scrollIntoView({ block: "end" });
+			(e as HTMLElement).focus({ preventScroll: true });
+		});
+		const KEYBOARD = 380;
+		await page.evaluate((kb) => {
+			const vv = window.visualViewport as unknown as { height: number };
+			vv.height = innerHeight - kb;
+			window.visualViewport?.dispatchEvent(new Event("resize"));
+		}, KEYBOARD);
+		const view = page.viewportSize();
+		if (!view) throw new Error("没有视口");
+		const keyboardTop = view.height - KEYBOARD;
+		// 还没打字、保存条没出来时，框就已经滚上来了
+		await expect
+			.poll(async () => {
+				const r = await box.boundingBox();
+				return r ? r.y + r.height : 9999;
+			})
+			.toBeLessThan(keyboardTop);
+		await page.keyboard.type("x");
+		const save = page
+			.getByTestId("save-bar")
+			.getByRole("button", { name: "保存" });
+		// 滚动是连着动的，量到停下为止。条可能吸在键盘上沿，也可能刚好落在卡底原位（高 10px 左右）
+		await expect(async () => {
+			const b = await save.boundingBox();
+			const r = await box.boundingBox();
+			if (!b || !r) throw new Error("保存条或脚本框不在页面上");
+			expect(b.y + b.height).toBeLessThan(keyboardTop);
+			expect(b.y + b.height).toBeGreaterThan(keyboardTop - 40);
+			expect(r.y + r.height).toBeLessThanOrEqual(b.y);
+			expect(r.y).toBeGreaterThan(0);
+		}).toPass({ timeout: 5_000 });
+	});
+
+test("新建项目页：靠下的输入框在键盘弹出后滚上来，不被键盘的工具条压住", async ({
 	page,
 	hasTouch,
 }) => {
 	test.skip(!hasTouch, "只有触屏弹软键盘");
-	// Chromium 没有软键盘：换上高度可以改的视觉视口，走和真机一样的 resize
-	await page.addInitScript(() => {
-		const vv = Object.assign(new EventTarget(), {
-			height: innerHeight,
-			width: innerWidth,
-			scale: 1,
-			offsetTop: 0,
-			offsetLeft: 0,
-			pageTop: 0,
-			pageLeft: 0,
-		});
-		Object.defineProperty(window, "visualViewport", { value: vv });
-	});
-	await page.goto(ENV);
-	const box = page.getByLabel("初始化脚本");
+	await page.addInitScript(fakeKeyboard);
+	await page.goto("/projects/new");
+	const box = page.getByLabel("基线分支");
 	await expect(box).toBeVisible();
-	await expect(page.getByTestId("env-snapshots")).toContainText("份");
-	await expect(page.getByText(/存着 \d+ 份/)).toBeVisible();
-	await box.evaluate((e) => {
-		e.scrollIntoView({ block: "end" });
-		(e as HTMLElement).focus({ preventScroll: true });
-	});
-	const KEYBOARD = 380;
-	await page.evaluate((kb) => {
+	await box.focus();
+	// 键盘上沿正好压在框的下沿：差一点点就会被盖住的那种
+	const before = await box.boundingBox();
+	if (!before) throw new Error("没有输入框");
+	const keyboardTop = Math.round(before.y + before.height - 1);
+	await page.evaluate((top) => {
 		const vv = window.visualViewport as unknown as { height: number };
-		vv.height = innerHeight - kb;
+		vv.height = top;
 		window.visualViewport?.dispatchEvent(new Event("resize"));
-	}, KEYBOARD);
-	const view = page.viewportSize();
-	if (!view) throw new Error("没有视口");
-	const keyboardTop = view.height - KEYBOARD;
-	// 还没打字、保存条没出来时，框就已经滚上来了
+	}, keyboardTop);
 	await expect
 		.poll(async () => {
-			const r = await box.boundingBox();
-			return r ? r.y + r.height : 9999;
+			const b = await box.boundingBox();
+			return b ? keyboardTop - b.y - b.height : 0;
 		})
-		.toBeLessThan(keyboardTop);
+		.toBeGreaterThanOrEqual(10);
+});
+
+const AGENT = ENV.replace("environment", "agent");
+
+test("手机点开文件铺满整屏，改了没存先问再退回，返回键也一样", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有手机上整屏打开");
+	await page.goto(AGENT);
+	const row = page.getByText("mcp.json", { exact: true });
+	await row.click();
+	const layer = page.getByTestId("file-overlay");
+	const editor = layer.locator(".cm-content");
+	await expect(editor).toBeVisible();
+	const view = page.viewportSize();
+	if (!view) throw new Error("没有视口");
+	await expect
+		.poll(() => layer.boundingBox())
+		.toEqual({ x: 0, y: 0, width: view.width, height: view.height });
+	// 没改过：直接退回
+	await layer.getByRole("button", { name: "返回" }).click();
+	await expect(layer).toHaveCount(0);
+
+	await row.click();
+	await editor.click();
 	await page.keyboard.type("x");
-	const save = page
-		.getByTestId("save-bar")
-		.getByRole("button", { name: "保存" });
-	// 滚动是连着动的，量到停下为止。条可能吸在键盘上沿，也可能刚好落在卡底原位（高 10px 左右）
-	await expect(async () => {
-		const b = await save.boundingBox();
-		const r = await box.boundingBox();
-		if (!b || !r) throw new Error("保存条或脚本框不在页面上");
-		expect(b.y + b.height).toBeLessThan(keyboardTop);
-		expect(b.y + b.height).toBeGreaterThan(keyboardTop - 40);
-		expect(r.y + r.height).toBeLessThanOrEqual(b.y);
-		expect(r.y).toBeGreaterThan(0);
-	}).toPass({ timeout: 5_000 });
+	await page.goBack();
+	const ask = page.getByRole("dialog", { name: "放弃没保存的内容？" });
+	await expect(ask).toBeVisible();
+	await ask.getByRole("button", { name: "取消" }).click();
+	await expect(ask).toHaveCount(0);
+	await expect(editor).toContainText("x");
+	await layer.getByRole("button", { name: "返回" }).click();
+	await ask.getByRole("button", { name: "放弃并关闭" }).click();
+	await expect(layer).toHaveCount(0);
+	await expect(page).toHaveURL(/settings\/agent$/);
+
+	// 放弃的字不会再冒出来；刷新后停在列表，不自己弹出上次的文件
+	await row.click();
+	await expect(editor).toBeVisible();
+	await expect(layer.locator("[data-unsaved]")).toHaveCount(0);
+	await page.reload();
+	await expect(row).toBeVisible();
+	await expect(layer).toHaveCount(0);
+});
+
+test("Agent 页：键盘弹出后文件列表整块露在键盘上面，滚到底看得到最后一个", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有触屏弹软键盘");
+	await page.addInitScript(fakeKeyboard);
+	await page.goto(AGENT);
+	const box = page.getByRole("region", { name: "Agent 配置" });
+	await expect(box.getByText("mcp.json", { exact: true })).toBeVisible();
+	await box.getByPlaceholder("搜文件").focus();
+	const keyboardTop = await page.evaluate(() => {
+		const vv = window.visualViewport as unknown as { height: number };
+		vv.height = innerHeight - 330;
+		window.visualViewport?.dispatchEvent(new Event("resize"));
+		return vv.height;
+	});
+	await expect
+		.poll(async () => {
+			const b = await box.boundingBox();
+			return b ? b.y + b.height : Number.POSITIVE_INFINITY;
+		})
+		.toBeLessThanOrEqual(keyboardTop);
+	// 看得到的高度都给文件列表，底下的设置让到后面
+	const b = await box.boundingBox();
+	expect(keyboardTop - (b ? b.y + b.height : 0)).toBeLessThan(40);
+});
+
+test("手机整屏编辑时来了通知：竖着横着都不盖住返回和保存", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有手机上整屏打开");
+	const upright = page.viewportSize();
+	if (!upright) throw new Error("没有视口");
+	await page.goto(AGENT);
+	await page.getByText("mcp.json", { exact: true }).click();
+	const layer = page.getByTestId("file-overlay");
+	await layer.locator(".cm-content").click();
+	await page.keyboard.type("x");
+	await notify(page, "ntf_file");
+	const toast = page.locator("#toast-layer-notify [role=status]").first();
+	await expect(toast).toBeVisible();
+	for (const size of [
+		upright,
+		{ width: upright.height, height: upright.width },
+	]) {
+		await page.setViewportSize(size);
+		await expect(layer).toBeVisible();
+		for (const name of ["返回", "保存"])
+			await layer.getByRole("button", { name, exact: false }).first().click({
+				trial: true,
+			});
+	}
+});
+
+test("电脑和平板窄一点：点文件在原处打开，不盖住整个窗口", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(hasTouch, "手机另有整屏编辑");
+	for (const width of [1100, 900, 640]) {
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto(AGENT);
+		await page.getByText("mcp.json", { exact: true }).first().click();
+		await expect(page.locator(".cm-content")).toBeVisible();
+		await expect(page.getByTestId("file-overlay")).toHaveCount(0);
+		await expect(
+			page.getByRole("combobox", { name: /^崩溃后自动续跑/ }),
+		).toBeVisible();
+	}
+});
+
+test("Agent 页跟着窗口高矮走：页面自己不滚，底下两项设置一直在", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(hasTouch, "看电脑布局");
+	await page.goto(AGENT);
+	const box = page.getByRole("region", { name: "Agent 配置" });
+	const resume = page.getByRole("combobox", { name: /^崩溃后自动续跑/ });
+	await expect(box.getByText("mcp.json", { exact: true })).toBeVisible();
+	const size = page.viewportSize();
+	if (!size) throw new Error("没有视口");
+	const heightAt = async (height: number) => {
+		await page.setViewportSize({ width: size.width, height });
+		await expect(resume).toBeInViewport({ ratio: 1 });
+		return (await box.boundingBox())?.height ?? 0;
+	};
+	const short = await heightAt(720);
+	const tall = await heightAt(960);
+	expect(Math.round(tall - short)).toBe(240);
 });
