@@ -22,6 +22,7 @@ import {
 } from "react-router";
 import type { Thread } from "../../api/client";
 import { useSharedClock } from "../../lib/clock";
+import { revealRow } from "../../lib/reveal-row";
 import { indexStore } from "../../state/stores";
 import { sidebarCovers, uiStore } from "../../state/ui";
 import { Icon, type IconName } from "../ui/icons";
@@ -31,18 +32,11 @@ import { hoverCard } from "./hover-card/target";
 
 /**
  * 把当前页那一行（`aria-current`）滚进 `box` 的可视范围，已经看得到就不动。
- * 只滚这一个滚动区（scrollIntoView 会带动外壳）；底部让出 scroll-padding（悬浮底栏的高度）。
+ * 底部让出 scroll-padding（悬浮底栏的高度）。
  */
 export function revealCurrentRow(box: HTMLElement | null): void {
 	const row = box?.querySelector("[aria-current=page]");
-	if (!box || !row) return;
-	const b = box.getBoundingClientRect();
-	const r = row.getBoundingClientRect();
-	const s = getComputedStyle(box);
-	const top = b.top + (Number.parseFloat(s.scrollPaddingTop) || 0);
-	const bottom = b.bottom - (Number.parseFloat(s.scrollPaddingBottom) || 0);
-	if (r.top < top) box.scrollTop -= top - r.top;
-	else if (r.bottom > bottom) box.scrollTop += r.bottom - bottom;
+	if (box && row) revealRow(box, row);
 }
 
 /** 侧栏里的导航行（Space、助手对话）：与线程行同高同底色。 */

@@ -1,0 +1,88 @@
+/* 工具步骤的底子：字色、分组、顾问与通知那一行。 */
+
+/* ================================================================ 底子 */
+:where(html) {
+	/* 步骤文字的左缘；思考、顾问、报错、图片都对着它 */
+	--lead: 0px;
+	--row: 28px;
+	--ink-1: var(--text);
+	--ink-3: color-mix(in oklab, var(--text) 64%, transparent);
+	--ink-4: color-mix(in oklab, var(--text) 60%, transparent);
+	/* 只给箭头、行号这类不用读的 */
+	--line: color-mix(in oklab, var(--text) 10%, transparent);
+	--wash: color-mix(in oklab, var(--text) 4%, transparent);
+	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root .tx-row .tv-card {
+	display: flow-root;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	overflow: visible;
+	contain: none;
+	isolation: auto;
+}
+
+:root .tv-card--running::before {
+	display: none;
+}
+
+:where(html) [data-block] {
+	position: relative;
+}
+
+:root .tv-body {
+	margin: 2px 0 10px var(--lead);
+	border: 1px solid var(--line);
+	background: var(--panel);
+	border-radius: 10px;
+}
+:root .tv-sec {
+	padding: 8px 12px;
+}
+.tl-note {
+	width: 100%;
+	height: auto;
+	min-height: var(--row);
+	color: var(--ink-3);
+	text-align: left;
+	align-items: center;
+	gap: 10px;
+	padding: 0;
+	font-size: 13px;
+	line-height: 20px;
+	display: flex;
+}
+.tl-note > span {
+	color: inherit;
+	font-size: 13px;
+	font-style: normal;
+	font-weight: 400;
+}
+.tl-note > .tl-note-who {
+	flex: none;
+	color: var(--ink-1);
+}
+
+.tl-note-text {
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+}
+.tl-note > svg:last-child {
+	color: var(--ink-4);
+	opacity: 0;
+	flex: none;
+}
+.tl-note:is(:hover, [aria-expanded="true"]) > svg:last-child {
+	opacity: 1;
+}
+.tl-note[aria-expanded="true"] > svg:last-child {
+	rotate: 90deg;
+}
+.tl-note-body {
+	margin: 2px 0 10px var(--lead);
+}

@@ -7,11 +7,13 @@
  * 结局写「已转入后台」，最终结论看任务（卡片头部的任务标记与展开体的任务输出）。
  * 确认：列出记下的与被忽略的检查 id。details 残缺时退回文本。
  */
-import { type ReactNode, useMemo, useState } from "react";
+
+import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { asyncFrameOf } from "../../lib/async-jobs";
 import { formatClock, formatDuration } from "../../lib/format";
+import { ClipContext } from "../Clip";
 import { SmartText } from "../generic";
 import {
 	Badge,
@@ -615,7 +617,9 @@ function LogTail({ text }: { text: string }): ReactNode {
 		() => replaceTabs(stripAnsi(text)).replace(/\n+$/, "").split("\n"),
 		[text],
 	);
-	const collapsible = lines.length > LOG_LINES + 1;
+	// 整段铺开时才给全：原因在末尾，先露末尾
+	const all = useContext(ClipContext).all;
+	const collapsible = !all && lines.length > LOG_LINES + 1;
 	const hidden = collapsible && !expanded ? lines.length - LOG_LINES : 0;
 	return (
 		<div className="tv-out">
@@ -819,7 +823,16 @@ export const githubCiWaitRenderer: ToolRenderer = {
 	Input: WaitInput,
 	Result: WaitResult,
 	livePartial: true,
+	// 等到了结果、结果是没过：和别的没成一样标出来
+	outcome: ({ result }) => (ciFailed(result) ? "failed" : null),
 };
+
+/** 没过的检查叫什么；过了、还没跑完、认不出结果时为空。 */
+export function ciFailed(result: ToolRenderProps["result"]): string[] | null {
+	const view = result && waitViewOf(result);
+	if (!view || outcomeOf(view) !== "failure") return null;
+	return view.failures.map((f) => f.name);
+}
 
 // ---- github_ci_ack ----
 

@@ -20,6 +20,7 @@ import { uiStore } from "../../state/ui";
 import { pickOption } from "../../test/select";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import ChangesPanel, { POLL_MS } from "./ChangesPanel";
+import { setDiffSplit } from "./diff-view";
 import { GIT_REQUEST_TIMEOUT_MS } from "./git";
 
 /**
@@ -57,6 +58,7 @@ beforeEach(() => {
 	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
 	resetOrbFs();
 	localStorage.clear();
+	setDiffSplit(false);
 	requests = [];
 	override = null;
 	vi.stubGlobal(

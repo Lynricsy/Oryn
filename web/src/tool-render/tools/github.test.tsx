@@ -40,8 +40,8 @@ describe("github 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-sum")).toHaveTextContent("搜索 PR");
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("2 条结果");
+		expect(container.querySelector(".sp-title")).toHaveTextContent("搜 PR");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("2 条结果");
 		const items = container.querySelectorAll(".tv-gh-item");
 		expect(items).toHaveLength(2);
 		expect(items[0]).toHaveTextContent("#431");
@@ -67,7 +67,7 @@ describe("github 卡片", () => {
 		expect(container.querySelector(".tv-empty")).toHaveTextContent(
 			"没有找到结果",
 		);
-		expect(container.querySelector(".tv-meta .tv-meta-warn")).not.toBeNull();
+		expect(container.querySelector(".sp-read .tv-meta-warn")).not.toBeNull();
 	});
 
 	it("读文件：带行号的代码与 GitHub 原文链接，读数给行数", () => {
@@ -82,7 +82,7 @@ describe("github 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("2 行");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("2 行");
 		expect(screen.getByRole("link", { name: /GitHub/ })).toHaveAttribute(
 			"href",
 			url,
@@ -123,7 +123,7 @@ describe("github 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		const meta = container.querySelector(".tv-meta");
+		const meta = container.querySelector(".sp-read");
 		expect(meta).toHaveTextContent("2/3");
 		expect(meta).toHaveTextContent("1 个失败");
 		expect(container.querySelector(".tv-gh-job--err")).toHaveTextContent(

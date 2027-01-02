@@ -846,6 +846,19 @@ orb 镜像带一块常驻的 X11 桌面（Xvnc `:1` + openbox），Chromium 由 
 |`desktop.state`|`LinkCtlDesktopStateParams{displayReady, browser, profileId?, profileMode?, readonlyReason?, dirty, control?, proxy?}`（`readonlyBy` 已废弃、恒空；`control` 见「桌面控制状态」，旧 orbd 省略；`proxy` 见「M36」）|orbd→orynd 通知，**全量**。发送时机：任一字段变化、link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写 `orb_desktops` 镜像（`reported=1`；`control` 以 JSON 存 `orb_desktops.control`），经 WS `orb` 消息推送（`Orb.desktop`）；`browser` 不合法丢弃；orb 为 `deleting` / `deleted` 时不写。控制面以库为准纠正上报的模式：orbd 报只读而库里它仍是当前修订与代数的持有者 → `PUT …&keep=1&mode=exclusive`；orbd 报独占而库里是只读 → 重发 `profile.mode`|
 |`profile.mode`|`LinkCtlProfileModeParams{profileId, mode, reason}` → `LinkCtlOkResult`（`by` / `byThreadId` 已废弃，不发送也不采用）|orynd→orbd 请求（10s，失败只记日志）。目前只在接管时发给原持有者：`{mode:"readonly", reason:"taken_over"}`，不带接管方的任何信息（标记文件 orb 内 agent 可读）；界面上的「已被〈线程〉接管」取自控制面库。orbd 只在标记的 `profileId` 相同时生效（否则错误 `profile_mismatch`）：标记改为只读、`dirty=false`、浏览器与标签页不动，之后导出一律 409 `profile_readonly`。`mode=exclusive` → `invalid_params`（独占只能经重新装载取得）。丢失无害：控制面按围栏代数丢弃迟到的保存，下次同步的 `PUT /desktop/profile` 也带 `mode`|
 
+### 桌面剪贴板的临时借用
+
+网页在桌面 WS 地址上带 `clipboard=1`，控制面在 `desk` 流头带 `clipboard:true`。只有应答行也带 `clipboard:true` 时，控制面才在第一段 RFB 之前给网页一个文本帧 `clipboard=1:<displayId>`。`displayId` 由 orbd 在每次启动 Xvnc 时随机生成。任一端是旧版就继续双向透传原始 RFB，网页仍用记下的纯文本还原。
+
+协商成功后，控制面按网页消息的原顺序给每条上行消息加 4 字节大端长度（最高位标记文本帧）。二进制帧仍是 RFB；反向不分帧。文本帧只有以下用途：
+
+- `save` 或 `save:` 后跟网页记下的桌面文字（能放进一帧时）：软键盘借用 CLIPBOARD 前，orbd 先取原件，再转发 RFB 通知。收到 `restore`、连接断开或最后一次借用过去 3 秒时，若仍是 Xvnc 持有就归还；新复制或主动清空优先。PRIMARY 不参与。
+- `put:` 后跟 UTF-8 文字：本机粘贴或「发送到桌面」，由 orbd 持有新文字。`UTF8_STRING` 保留原文，`STRING` 和 `TEXT` 按 TigerVNC 的 Latin-1 规则把不能表示的码点各换成一个 `?`。X11 接手失败时只记失败、不记内容，改走 VNC。超过 WS 单帧上限（含前缀 1 MiB）时先发 `forget` 取消借用，再按原样走 noVNC，不代管。
+- 只在内存保管一份，不记历史，随显示进程冻结和恢复，显示重建时消失。原件最多 64 个目标、所有格式合计 16 MiB，按原类型和位宽提供，包括图片、富文本和文件列表。支持双向 INCR（分块传输）；同一份原件不重复取。超限只记录上限，不记内容。
+- 保存、归还、发送的 X11 操作各限 500 毫秒（含握手）。先取纯文字，再取 PNG 和其余格式。应用拒绝的格式跳过，超时或超限保留已经取全的格式。原应用不响应，或声明能给文字却没交出时，用网页的文字兜底；明确只有图片等非文字格式时不掺旧文字。发现密码提示（如 `x-kde-passwordManagerHint`）则不存、不恢复，也不用网页兜底。X11 没有通用的密码或过期时间字段，无标记的定时清空内容无法区分。
+- 只有同一块屏且显示实例标识相同才沿用粘贴记录。显示重建、切换屏幕和旧协议连接重新记录。打字后立即 Ctrl+V 先归还再发按键，本机文字没变就不覆盖桌面里新复制的图片等内容。仅在断线时等 Xvnc 处理在途通知，正常归还不等。
+- 仅当手动粘贴遇到软键盘仍在输入时，网页最多等 1 秒让它收尾。归还后先发粘贴，给远端程序 80 毫秒插入文字，再按顺序发这段时间里的按键（含松键）、点击和拖动。单纯移动指针不等。断线、换屏、切到仅观看或窗口失焦即丢掉待发动作，释放等候前远端按住的键。平时物理键仍由 noVNC 直接处理。
+
 ### Profile 的三种选用方式（`BrowserProfileMode`）
 
 建线程（`CreateThreadRequest.profileMode`）与切换（`OrbDesktopProfilePut.profileMode`）都带这个枚举，缺省 `exclusive`：
@@ -4665,7 +4678,7 @@ The block above was submitted by an external integration through an Oryn access 
   去重排序后至多 200 条，解析失败按空白名单处理，白名单不进项目配置哈希。修改只接受完整网页会话或全局助手（`requireUntrustedCredentialsEditor`），助手调用 `updateProject` 带了这个字段时走确认卡；写入后作废项目的出站策略缓存。
 - **setup 计划**（`orbs.DefaultSetup.plan`）：`orb.Untrusted` 时全局 env 密钥、项目环境变量、Git 主机（全局与项目）只取白名单里的名字，托管仓库条目照常（不带令牌）；渲染 omp-home 用 `NoEnvFallback`，模型密钥不以环境变量降级下发，模型只经出站代理 `/llm/` 访问；omp-home 与项目层配置里的 `mcp.json` 只保留白名单里的服务器（解析不了整个不下发）。`plan.Egress.Untrusted = true`，`Allow` 由白名单生成。可信 orb 的结果不受白名单影响。
 - **出站代理**（`egress.Policy.Untrusted` 与 `Allow egress.UntrustedAllow{SecretIDs, GitHosts, MCP, Memory}`）：模型路由上 provider 自己的 Key 照常注入；host-bound 占位符不在 `SecretIDs` 里时不替换、不转发，回 403 `untrusted_credential_denied`（JSON，同时带 Anthropic 与 OpenAI 的错误形状）；Git 令牌只给 `GitHosts` 里的主机，github.com 在 GitHub 集成开放时用 Agent 槽位照常；`/mcp/` 只放行 `MCP` 里的服务器（工作 orb 本没有 `/mcp/` 路由，这一层是纵深防御）；`/memory/` 要 `Memory`，否则 403 `untrusted_credential_denied`。
-- **界面**：项目设置「环境」末尾的「外部触发线程可用的凭据」卡片逐项勾选，默认全不勾。
+- **界面**：项目设置「环境」末尾的「外部触发的线程能用的凭据」卡片逐项勾选，默认全不勾。
 - **行为变化**（升级说明）：Webhook 运行与不可信档 GitHub 触发原先拿得到项目密钥、挂着项目默认 Profile，升级后都拿不到，需要的条目要到上面的卡片里显式允许；依赖登录态的 Webhook 自动化不再有主人的浏览器 Profile。
 
 ### 配置
@@ -7842,6 +7855,24 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - 表 `relay_quotas`（`0205_relay_quotas.sql`）存来源、绑定和最近一次读数；单独地址的令牌在密钥库，名字是 `quota/<provider>/token`。令牌或密钥不能用以后，读数里的账号只剩 `key`、`name`、`vendor` 和 `noReading: true`，没有任何用量。
 - 账号的 `models` 是这份额度给哪些模型 id 用，`auto` 是能自动对上的绑定；只算某些模型的窗口也有 `models`。`provider-logins` 的窗口、`antigravity` 的额度组同样带 `models`。都由控制面 `internal/quota` 判断，网页不自己算。
 - 响应头读到的额度记在内存里，隔一会儿存一次最近的，控制面重启后先显示存着的；七天没有新的就不列。
+
+## 工作线程的额度恢复记录（登记与调度，默认关闭）
+
+`0209_thread_recoveries.sql` 每个工作线程只记当前一次失败。只登记新写入的主会话消息，不回填历史，不占用线程定时。此批正式服务不启用登记、调度或自动投递，不新增用户设置。模拟服务可设置 `localStorage["oryn.mock.recovery"]` 为 `waiting` 或 `stopped` 后刷新查看样例，移除后恢复默认。
+
+- 单条、列表和 `index.patch` 中的 `Thread.recovery` 都可省略。它和 `Thread.error` 不同：后者只表示机器或 agent 的故障，模型请求出错时没有它是正常的。不改变原 `state` 枚举，不用 `working` 代替等待。
+- `id` 标识本次登记，`revision` 随进度递增；`phase` 为 `checking`（核对）、`waiting`（等额度）、`queued`（排队）、`resuming`（接续中）、`stopped`（要主人处理）。`reason` 和 `actions` 给出停因与下一步，未知动作忽略。等额度不是出错、做完或等待回答。
+- `provider/model/role?` 为原模型和角色，`window?` 同额度接口，`groupId?` 只用来归组。窗口名和范围只作纯文本，不交给模型。`since`、`resumeAt?`、`checkAt?` 是毫秒时间戳，重查时间不是恢复承诺。`attempt/maxAttempts` 是恢复轮数和上限；唤醒次数和失败原因单列 `wakeAttempts/wakeReason?`。
+- 只按 `quota.Service.Status` 判订阅额度。周窗即使还差几分钟也停下；累计自动等待不超过 24 小时。`unknown` 有 `checkAt` 时按时再查；登录失效去登录。反代后来失去读取权限、已有确定恢复时间的例外见 `relay-quota.md`。
+- 只有当前 Core 的 `get_state` 明确返回 `supportsRetryWithoutToolReplay: true`，自动接续才能使用 `retry` 的 `replayTools: false`。旧 Core 不认参数，末尾工具有失败或结果不全时必须停下，不试发。禁止重放只针对旧工具调用，不限制模型提出新调用。若上游收到请求后进程崩溃，重新请求仍可能重复计费。
+
+### 到点后的核对
+
+- 调度不使用线程定时。Core 还在工作、内部退避或未同步时只保留候选，不显示等待，不尝试接续；自行成功后清掉。功能关闭时启动会清除旧登记，重新启用不追发。
+- 有名额才重读额度和预算。不同供应商独立核对，同一轮同一供应商和模型只查一次。仍用完改到下一次，暂时未知按 `checkAt` 再问；早已定好时间而后来读不到反代额度，照原定时间试一次，再报用完且仍读不到就停下去设置。登录失效直接停。手动停机、已归档、预算达到启用的日或月上限不发；闲置冻结、停机可以唤醒。临时唤醒失败后分别等 1、5、15 分钟再试，镜像缺失等需要人工处理的直接停。
+- 各供应商轮流取到期项，同一供应商和额度范围先接最早停下的一条。运行中已有模型成功应答时最多同时三条，晚到期也可加入；已答后等主人让出名额，静止且主会话追平后结清。半小时内又用完，下轮串行；连续三轮或累计等待一天就停。做到过新步骤且半小时后才又用完，重新计时、计次。
+- 接续前重新读取接收命令的进程状态，并等主会话文件追平。先落库后发送；控制面重启时已在跑的等结果，已出现活动的不会再投。确认静止、没有进展才允许同一键再补一次。补发仍无结果停在 `delivery_unknown`，不能把 `retried: true` 或 `idle` 当成功。上游已受理但没有记录可核对时，补发可能产生第二次请求费用。
+- `recovery.reason` 还可能是 `timeout`、`attempt_limit`、`manual_stop`、`archived`、`workspace_changed`、`budget`、`wake_failed`、`unsafe_retry`、`retry_refused` 或 `delivery_unknown`。`wakeReason` 只带分类，不带错误原文。
 
 ## 换人查
 

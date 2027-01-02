@@ -19718,6 +19718,7 @@ export interface components {
             /** @description 处于 `idle` 的子线程数量 */
             childDoneCount?: number;
             error?: components["schemas"]["ThreadError"];
+            recovery?: components["schemas"]["ThreadRecovery"];
             /**
              * @description 线程 `working` 时 agent 最近一次工具调用的意图（工具调用的 `i` / `intent` 参数，缺省时取 path / pattern / command 摘要），
              *     单行、至多 120 字符；只在内存中维护（不落库，控制面重启后为空），离开 `working` 即省略。变化时随 index.patch 推送
@@ -19821,6 +19822,39 @@ export interface components {
             intent?: string;
             /** @description 嵌套派发时派出它的子 agent 的 id；根上省略 */
             parentSubagentId?: string;
+        };
+        /**
+         * @description 工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
+         *     同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
+         */
+        ThreadRecovery: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            /** @enum {string} */
+            phase: "checking" | "waiting" | "queued" | "resuming" | "stopped";
+            /**
+             * @description quota 额度用完，quota_unknown 读数不确定，weekly 周窗，too_late 超过一天，no_reset 不知道恢复时间，
+             *     signed_out 登录失效，unreadable 反代额度权限失效，balance 余额不足，model_error 其他模型失败，
+             *     unsafe_retry 不能确认不会重放工具。未知值只提供 actions 明示的操作。
+             */
+            reason: string;
+            provider: string;
+            model: string;
+            role?: string;
+            /** @description 同一份额度的分组标识，不是账号名 */
+            groupId?: string;
+            window?: components["schemas"]["QuotaStatusWindow"];
+            since: components["schemas"]["TimestampMs"];
+            resumeAt?: components["schemas"]["TimestampMs"];
+            checkAt?: components["schemas"]["TimestampMs"];
+            /** @description 已尝试的恢复轮数，重读额度和唤醒不计入 */
+            attempt: number;
+            maxAttempts: number;
+            wakeAttempts: number;
+            wakeReason?: string;
+            /** @description 主人可选的操作，未识别的值忽略 */
+            actions: ("stop_waiting" | "change_role" | "login" | "settings" | "retry" | "wait")[];
         };
         /**
          * @description `state=error` 的原因（均可 `POST threads/{id}/wake` 重试）：
@@ -24918,6 +24952,7 @@ export interface components {
          *     Xvnc（unix socket `$HOME/.oryn/vnc.sock`）之间的原始 RFB 字节。只有 hello `features` 含 `desktop` 的 orbd 才接受。
          *     M45：`screen` 选屏（缺省 `main`，只有 hello 含 `desktop-screens` 的 orbd 认识）；目标屏不存在或已 park 时 orbd 先拉起它再对接，
          *     拉起失败回 `screen_unavailable`，绝不退回别的屏。
+         *     双方都指定 clipboard=true 时，发给 orbd 的每一帧前带 4 字节大端长度，最高位为 1 表示剪贴板命令，否则是 RFB；反向仍为原始 RFB。
          */
         LinkStreamDesk: {
             /**
@@ -24925,12 +24960,16 @@ export interface components {
              * @enum {string}
              */
             t: "desk";
+            clipboard?: boolean;
             /** @description 要对接的屏幕（M45）；省略 = `main` */
             screen?: components["schemas"]["LinkDesktopScreenId"];
         };
         /** @description orbd 对 `desk` 流的应答行 */
         LinkDeskReply: {
             ok: boolean;
+            clipboard?: boolean;
+            /** @description 剪贴板协商时返回的显示实例标识，每次重建 Xvnc 后改变。 */
+            displayId?: string;
             /** @description `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败） */
             code?: string;
             message?: string;

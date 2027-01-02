@@ -268,7 +268,11 @@ function Input(props: ToolRenderProps): ReactNode {
 	const { t } = useTranslation();
 	const { args } = props;
 	const action = actionOf(props);
-	const url = str(args.url);
+	const asked = str(args.url);
+	// 截图的地址栏里已经有它；跳到别处去了才写要的是哪个
+	const landed = detailsOf(props.result).url ?? asked;
+	const url =
+		landed === asked && resultImagesOf(props.result).length > 0 ? null : asked;
 	const code = str(args.code);
 	const fn = str(args.fn);
 	const chain = Array.isArray(args.chain) ? args.chain : null;

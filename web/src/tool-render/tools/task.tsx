@@ -90,16 +90,16 @@ function taskIdLabel(id: string): string {
 /** 一个子 agent 的结局：中止 / 合并失败 / 完成 / 失败，同 TUI 的划分。 */
 export type Outcome = "done" | "mergeFailed" | "aborted" | "failed";
 
-export function outcomeOf(res: Record<string, unknown>): Outcome {
+function outcomeOf(res: Record<string, unknown>): Outcome {
 	if (res.aborted === true) return "aborted";
 	if (num(res.exitCode) === 0) return str(res.error) ? "mergeFailed" : "done";
 	return "failed";
 }
 
-/** 结果的头像状态：merge failed 时子 agent 本身已跑完（exitCode 0），头像记完成，合并失败由状态标说明。 */
+/** 结果的头像状态：没合进来也算没成，和读数一个说法。 */
 const OUTCOME_VISUAL: Record<Outcome, AgentVisualState> = {
 	done: "done",
-	mergeFailed: "done",
+	mergeFailed: "failed",
 	aborted: "aborted",
 	failed: "failed",
 };
@@ -136,7 +136,7 @@ const AVATAR_INLINE = 14;
  * agent 头像（M13 R12）+ 其后的内容（agent 名徽标或子 agent id）。头像由宿主渲染（站内读 agent 头像设置，
  * 分享页读公开身份）；宿主不提供时只用该 agent 的默认字形。参数卡没有运行状态，用 `unknown`。
  */
-function AgentTag({
+export function AgentTag({
 	agent,
 	state,
 	host,
@@ -147,7 +147,7 @@ function AgentTag({
 	state: AgentVisualState;
 	host?: ToolRenderHost;
 	size?: number;
-	children: ReactNode;
+	children?: ReactNode;
 }): ReactNode {
 	const { t } = useTranslation();
 	const label = agentStateLabel(t, state);
@@ -181,7 +181,7 @@ function ModelName({ model }: { model: string }): ReactNode {
 }
 
 /** 当前这次调用的结构化结果：结束后是 result，运行中是 partial。 */
-function taskDetails(props: ToolRenderProps): {
+export function taskDetails(props: ToolRenderProps): {
 	results: Record<string, unknown>[];
 	progress: Record<string, unknown>[];
 	totalMs: number | null;
@@ -253,12 +253,16 @@ export function rosterOf(
 	return rows.sort((a, b) => a.index - b.index).map(({ row }) => row);
 }
 
+/** 名册里一行的头像状态 */
+export function rowVisual(row: RosterRow): AgentVisualState {
+	return row.kind === "result"
+		? OUTCOME_VISUAL[outcomeOf(row.res)]
+		: (PROGRESS_VISUAL[str(row.p.status) ?? ""] ?? "running");
+}
+
 function rowTone(row: RosterRow): CellTone {
 	if (row.kind === "result") return OUTCOME_CELL[outcomeOf(row.res)];
-	return (
-		VISUAL_CELL[PROGRESS_VISUAL[str(row.p.status) ?? ""] ?? "running"] ??
-		"accent"
-	);
+	return VISUAL_CELL[rowVisual(row)] ?? "accent";
 }
 
 /** 名册里完成、未成功（失败 / 中止 / 合并失败）与还没结束的子 agent 各几个。 */
@@ -441,7 +445,7 @@ function SubagentRow({
 							task?.isolated && t("toolRender.task.isolated"),
 						]}
 					/>
-					{task && <TaskBody task={task} />}
+					{task && <TaskBody task={task} title={label} />}
 					{children}
 				</>
 			)}
@@ -698,13 +702,23 @@ function Labeled({
 	);
 }
 
-/** 一个子 agent 的任务正文（或分步）与解空间。 */
-function TaskBody({ task }: { task: TaskItemView }): ReactNode {
+/** 一个子 agent 的任务正文（或分步）与解空间；正文和标题 `title` 是同一句时不再写。 */
+function TaskBody({
+	task,
+	title,
+}: {
+	task: TaskItemView;
+	title?: string | null;
+}): ReactNode {
 	const { t } = useTranslation();
-	if (!task.task && task.steps.length === 0 && !task.solutionSpace) return null;
+	const text =
+		title && task.task && normalizeWs(task.task) === normalizeWs(title)
+			? null
+			: task.task;
+	if (!text && task.steps.length === 0 && !task.solutionSpace) return null;
 	return (
 		<div className="tv-dispatch-body">
-			{task.task && <MarkdownBlock text={task.task} maxHeight={110} />}
+			{text && <MarkdownBlock text={text} maxHeight={110} />}
 			{task.steps.map((step, n) => (
 				<Labeled
 					key={n}

@@ -1,6 +1,6 @@
 /**
  * 项目设置（M24）：宽屏左导航与重定向、窄屏分组列表；各分组的表单与卡片——概览（基本信息、归档、删除）、
- * 环境（默认环境与脚本、最近一次 setup、快照与预热）、Agent（项目级配置、项目记忆）、GitHub、定时任务。
+ * 环境（上次初始化、快照与预热、新线程选项与脚本）、Agent（项目级配置、项目记忆）、GitHub、定时任务。
  * fetch 桩与路由见 projects-test-kit。
  */
 import {
@@ -48,9 +48,8 @@ vi.mock("../../../components/editor/CodeEditor", () => ({
 const OVERVIEW = `/projects/${ORYN.id}/settings/overview`;
 const ENV = `/projects/${ORYN.id}/settings/environment`;
 
-/** 环境分组里「默认环境与脚本」表单的保存按钮：排在「外部触发线程可用的凭据」卡（M38）的保存之前。 */
-const saveEnvForm = () =>
-	screen.getAllByRole("button", { name: "保存" })[0] as HTMLElement;
+const saveEnvForm = () => screen.getByRole("button", { name: "保存" });
+const saveBar = () => screen.queryByTestId("save-bar");
 
 let width: number;
 beforeEach(() => {
@@ -124,13 +123,125 @@ describe("项目设置：概览", () => {
 		);
 	});
 
-	it("编辑时取消：表单还原为服务端值，不发请求", async () => {
+	it("没改过没有保存条；改了写明哪几项，同一行的只列一次；「还原」回到服务端值，不发请求", async () => {
 		mount(OVERVIEW);
 		const name = await screen.findByLabelText("名称");
+		expect(saveBar()).toBeNull();
 		fireEvent.change(name, { target: { value: "scratch" } });
-		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		fireEvent.click(screen.getByRole("button", { name: "单独设" }));
+		fireEvent.change(screen.getByLabelText("名字"), { target: { value: "A" } });
+		fireEvent.change(screen.getByLabelText("邮箱"), {
+			target: { value: "a@x" },
+		});
+		expect(saveBar()).toHaveTextContent("名称、提交署名");
+		fireEvent.click(screen.getByRole("button", { name: "还原" }));
 		expect(screen.getByLabelText("名称")).toHaveValue("oryn");
+		expect(screen.queryByLabelText("邮箱")).toBeNull();
+		await waitFor(() => expect(saveBar()).toBeNull());
 		expect(kit.writes).toEqual([]);
+	});
+
+	it("改回原样：保存条收起", async () => {
+		mount(OVERVIEW);
+		const name = await screen.findByLabelText("名称");
+		fireEvent.change(name, { target: { value: "oryn2" } });
+		expect(saveBar()).not.toBeNull();
+		fireEvent.change(name, { target: { value: "oryn" } });
+		await waitFor(() => expect(saveBar()).toBeNull());
+	});
+
+	it("没存成：保存条不收，写明原因，写的还在；再点一次存成才收", async () => {
+		const send = globalThis.fetch;
+		let broken = true;
+		vi.stubGlobal("fetch", async (req: Request, init?: RequestInit) =>
+			broken && req.method === "PATCH"
+				? Response.json(
+						{ code: "internal", message: "磁盘满了" },
+						{ status: 500 },
+					)
+				: send(req, init),
+		);
+		mount(OVERVIEW);
+		const name = await screen.findByLabelText("名称");
+		fireEvent.change(name, { target: { value: "oryn2" } });
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		const bar = saveBar() as HTMLElement;
+		expect(await within(bar).findByRole("alert")).toBeInTheDocument();
+		expect(name).toHaveValue("oryn2");
+		broken = false;
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(saveBar()).toBeNull());
+		expect(writesOnly()).toHaveLength(1);
+	});
+
+	it("提交署名选「单独设」：两项都填才能保存，条里写着为什么不能存", async () => {
+		mount(OVERVIEW);
+		fireEvent.change(await screen.findByLabelText("基线分支"), {
+			target: { value: "dev" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "单独设" }));
+		expect(saveEnvForm()).toBeDisabled();
+		expect(saveBar()).toHaveTextContent("名字和邮箱要一起填");
+		fireEvent.change(screen.getByLabelText("名字"), { target: { value: "A" } });
+		expect(saveEnvForm()).toBeDisabled();
+		fireEvent.change(screen.getByLabelText("邮箱"), {
+			target: { value: "a@x" },
+		});
+		fireEvent.click(saveEnvForm());
+		await waitFor(() => expect(kit.writes).toHaveLength(1));
+		expect(kit.writes[0]?.body).toEqual({
+			baseBranch: "dev",
+			gitAuthorName: "A",
+			gitAuthorEmail: "a@x",
+			ifUpdatedAt: ORYN.updatedAt,
+		});
+	});
+
+	it("提交署名：删空一项不会自己收起；改回「跟随全局」发空串清除；别处改了跟着变", async () => {
+		kit.projects = [
+			{ ...ORYN, gitAuthorName: "A", gitAuthorEmail: "a@x" },
+			CORE,
+		];
+		const { refetch } = mount(OVERVIEW);
+		const git = await screen.findByLabelText("名字");
+		fireEvent.change(git, { target: { value: "" } });
+		fireEvent.change(screen.getByLabelText("邮箱"), { target: { value: "" } });
+		expect(screen.getByLabelText("名字")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "跟随全局" }));
+		expect(screen.queryByLabelText("名字")).toBeNull();
+		fireEvent.click(saveEnvForm());
+		await waitFor(() => expect(kit.writes).toHaveLength(1));
+		expect(kit.writes[0]?.body).toMatchObject({
+			gitAuthorName: "",
+			gitAuthorEmail: "",
+		});
+		kit.projects = kit.projects.map((p) =>
+			p.id === ORYN.id
+				? {
+						...p,
+						gitAuthorName: "B",
+						gitAuthorEmail: "b@x",
+						updatedAt: p.updatedAt + 1,
+					}
+				: p,
+		);
+		await act(refetch);
+		await waitFor(() => expect(screen.getByLabelText("名字")).toHaveValue("B"));
+	});
+
+	it("介绍里用输入法选字按回车不提交；平常的回车提交，不换行", async () => {
+		mount(OVERVIEW);
+		const box = await screen.findByLabelText("介绍");
+		fireEvent.change(box, { target: { value: "ni hao" } });
+		fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+		fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+		await act(async () => {});
+		expect(kit.writes).toEqual([]);
+		fireEvent.change(box, { target: { value: "你好\n世界" } });
+		expect(box).toHaveValue("你好 世界");
+		expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+		await waitFor(() => expect(kit.writes).toHaveLength(1));
+		expect(kit.writes[0]?.body).toMatchObject({ description: "你好 世界" });
 	});
 
 	it("弹层里选字形后保存发送该字形；选「自动」发送空串清除", async () => {
@@ -295,7 +406,7 @@ describe("项目设置：环境", () => {
 		mount(ENV);
 		fireEvent.click(
 			await screen.findByRole("combobox", {
-				name: new RegExp(`^${i18n.t("projects.defaultBrowserProfile")}`),
+				name: "浏览器 Profile",
 			}),
 		);
 		fireEvent.click(await screen.findByRole("option", { name: "工作账号" }));
@@ -306,21 +417,25 @@ describe("项目设置：环境", () => {
 		);
 	});
 
-	it("没有 setup 记录：环境配置卡是空状态", async () => {
+	it("没跑过初始化：直接写没跑过", async () => {
 		mount(ENV);
-		expect(await screen.findByTestId("project-env-empty")).toHaveTextContent(
-			i18n.t("projectsPage.noSetupRun"),
+		await waitFor(() =>
+			expect(screen.getByTestId("env-setup")).toHaveTextContent("没跑过"),
 		);
 	});
 
-	it("最近一次 setup：结果、触发方式、仓库内脚本与打开线程；别的项目的不算", async () => {
+	it("上次初始化：多久、去看线程；别的项目的不算；仓库里也有脚本时写明", async () => {
 		kit.orbs = [
 			orb({
 				id: "orb-old",
 				threadIds: ["T-9"],
 				lastSetup: { ...SETUP, id: "run_0", finishedAt: 5, ok: false },
 			}),
-			orb({ id: "orb-1", threadIds: ["T-1", "T-2"], lastSetup: SETUP }),
+			orb({
+				id: "orb-1",
+				threadIds: ["T-1", "T-2"],
+				lastSetup: { ...SETUP, durationMs: 263_000 },
+			}),
 			// 别的项目的 orb 不算（它的 setup 更晚、还失败了）
 			orb({
 				id: "orb-x",
@@ -330,22 +445,49 @@ describe("项目设置：环境", () => {
 			}),
 		];
 		mount(ENV);
-		const env = await screen.findByTestId("project-env");
-		expect(env).toHaveTextContent("成功");
-		expect(env).toHaveTextContent("自动");
-		expect(env).toHaveTextContent(
-			i18n.t("env.repoScript", { value: i18n.t("env.repoScriptYes") }),
-		);
-		expect(within(env).getByRole("link", { name: "打开线程" })).toHaveAttribute(
+		const cell = await screen.findByTestId("env-setup");
+		await waitFor(() => expect(cell).toHaveTextContent("4 分 23 秒"));
+		expect(within(cell).getByRole("link", { name: "看线程" })).toHaveAttribute(
 			"href",
 			"/t/T-1",
 		);
+		expect(screen.getByText("仓库里还有一份")).toBeInTheDocument();
+	});
+
+	it("上次初始化失败：写失败，原因完整写在下面", async () => {
+		const error = "setup exited with status 1: npm ERR! code ERESOLVE";
+		kit.orbs = [
+			orb({ id: "orb-1", lastSetup: { ...SETUP, ok: false, error } }),
+		];
+		mount(ENV);
+		expect(await screen.findByTestId("env-setup-error")).toHaveTextContent(
+			error,
+		);
+		expect(screen.getByTestId("env-setup")).toHaveTextContent("失败");
+	});
+
+	it("两段脚本切着看：都没存的内容都在，条里两个都列出", async () => {
+		mount(ENV);
+		fireEvent.change(await screen.findByLabelText("初始化脚本"), {
+			target: { value: "make deps" },
+		});
+		const setup = screen.getByLabelText("初始化脚本");
+		expect(screen.getByLabelText("唤醒脚本")).not.toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "唤醒" }));
+		expect(setup).not.toBeVisible();
+		fireEvent.change(screen.getByLabelText("唤醒脚本"), {
+			target: { value: "make warm" },
+		});
+		expect(saveBar()).toHaveTextContent("初始化脚本、唤醒脚本");
+		fireEvent.click(screen.getByRole("button", { name: "初始化" }));
+		expect(screen.getByLabelText("初始化脚本")).toBe(setup);
+		expect(setup).toHaveValue("make deps");
 	});
 
 	it("快照开关：关掉后保存，PATCH 带 snapshots=false", async () => {
 		mount(ENV);
 		const toggle = await screen.findByRole("switch", {
-			name: i18n.t("accel.snapshotsToggle"),
+			name: "从快照启动",
 		});
 		expect(toggle).toBeChecked();
 		fireEvent.click(toggle);
@@ -361,8 +503,8 @@ describe("项目设置：环境", () => {
 		kit.projects = [{ ...ORYN, warmOrbs: 2 }, CORE];
 		mount(ENV);
 		const value = await screen.findByTestId("warm-orbs-value");
-		const inc = screen.getByRole("button", { name: i18n.t("accel.warmInc") });
-		const dec = screen.getByRole("button", { name: i18n.t("accel.warmDec") });
+		const inc = screen.getByRole("button", { name: "多一台" });
+		const dec = screen.getByRole("button", { name: "少一台" });
 		expect(value).toHaveTextContent("2");
 		for (let i = 0; i < 3; i++) fireEvent.click(dec);
 		expect(value).toHaveTextContent("0");
@@ -372,10 +514,8 @@ describe("项目设置：环境", () => {
 		expect(inc).toBeDisabled();
 		fireEvent.click(inc);
 		expect(value).toHaveTextContent("3");
-		// 说明文字写明全局上限与常驻占用内存
-		const hint = screen.getByText(i18n.t("accel.warmHint"));
-		expect(hint).toHaveTextContent("pool.max_total");
-		expect(hint).toHaveTextContent("常驻占用内存");
+		// 占资源的提醒留在外面
+		expect(screen.getByText("每台都常驻占内存")).toBeVisible();
 		fireEvent.click(saveEnvForm());
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(kit.writes[0]?.body).toEqual(
@@ -383,7 +523,7 @@ describe("项目设置：环境", () => {
 		);
 	});
 
-	it("快照表：三种状态、提交前 7 位、使用次数与退役原因", async () => {
+	it("快照：份数与总大小；每种规格一行；不用了的收着，点开写为什么", async () => {
 		kit.snapshots = [
 			SNAP({ id: "s-b", state: "building", type: "large" }),
 			SNAP({
@@ -401,34 +541,50 @@ describe("项目设置：环境", () => {
 			}),
 		];
 		mount(ENV);
-		const table = await screen.findByTestId("snapshot-list");
-		const row = (id: string) =>
-			table.querySelector(`[data-snapshot="${id}"]`) as HTMLElement;
-		expect(row("s-b")).toHaveTextContent("建立中");
-		expect(row("s-r")).toHaveTextContent("可用");
-		expect(row("s-r")).toHaveTextContent("abc1234");
-		expect(row("s-r")).not.toHaveTextContent("abc1234d");
-		expect(row("s-r")).toHaveTextContent("1.2 GB");
-		expect(row("s-r")).toHaveTextContent("7");
-		expect(row("s-r")).toHaveTextContent("2h 0m");
-		expect(row("s-x")).toHaveTextContent("已退役");
-		expect(row("s-x")).toHaveTextContent("已被新快照取代");
+		const rows = await screen.findByTestId("env-rows");
+		const row = (type: string) =>
+			rows.querySelector(`[data-env-row="prov_1/${type}"]`) as HTMLElement;
+		expect(row("large")).toHaveTextContent("在做");
+		expect(row("medium")).toHaveTextContent("能直接启动");
+		expect(row("medium")).toHaveTextContent("1.2 GB，用过 7 次");
+		// 只有一个节点：不写节点名
+		expect(row("medium")).not.toHaveTextContent("local");
+		expect(row("small")).toBeNull();
+		const cell = screen.getByTestId("env-snapshots");
+		expect(cell).toHaveTextContent("1 份");
+		expect(cell).toHaveTextContent("1.2 GB");
+		expect(screen.getByTestId("snapshots-retired")).not.toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "不用了的快照 1" }));
+		expect(screen.getByText("换成新的了")).toBeVisible();
 	});
 
-	it("清除快照：取消确认不发请求；确认后 DELETE 并刷新列表", async () => {
+	it("关着快照：写关着；还留着的那份写没在用", async () => {
+		kit.projects = [{ ...ORYN, snapshots: false }, CORE];
+		kit.snapshots = [SNAP({ id: "s-r", state: "ready" })];
+		mount(ENV);
+		const rows = await screen.findByTestId("env-rows");
+		expect(rows).toHaveTextContent("没在用");
+		expect(rows).not.toHaveTextContent("能直接启动");
+		expect(screen.getByTestId("env-snapshots")).toHaveTextContent("关着");
+	});
+
+	it("清除快照：取消确认不发请求；确认后 DELETE，菜单跟着没了", async () => {
 		kit.snapshots = [
 			SNAP({ id: "s-r", state: "ready", baseCommit: "abc1234def" }),
 		];
 		mount(ENV);
-		const clear = await screen.findByRole("button", {
-			name: i18n.t("accel.clear"),
-		});
-		fireEvent.click(clear);
-		expect((await answerConfirm(false)).title).toBe(
-			i18n.t("accel.clearConfirm", { name: ORYN.name }),
-		);
+		const clear = async () => {
+			fireEvent.click(
+				await screen.findByRole("button", { name: "快照的更多操作" }),
+			);
+			fireEvent.click(
+				await screen.findByRole("menuitem", { name: "清除快照…" }),
+			);
+		};
+		await clear();
+		expect((await answerConfirm(false)).title).toBe("清除「oryn」的快照？");
 		expect(kit.writes).toEqual([]);
-		fireEvent.click(clear);
+		await clear();
 		await answerConfirm(true);
 		await waitFor(() => expect(kit.writes).toHaveLength(1));
 		expect(writesOnly()).toEqual([
@@ -436,42 +592,33 @@ describe("项目设置：环境", () => {
 		]);
 		await waitFor(() =>
 			expect(
-				screen.queryByRole("button", { name: i18n.t("accel.clear") }),
+				screen.queryByRole("button", { name: "快照的更多操作" }),
 			).toBeNull(),
 		);
-		expect(screen.getByTestId("snapshot-list")).toHaveTextContent("手动清除");
+		expect(screen.getByTestId("snapshots-retired")).toHaveTextContent(
+			"手动清的",
+		);
 	});
 
-	it("预热 orb 列表：池 orb 带「预热」徽标与 Docker 徽标；非池 orb 不列", async () => {
+	it("预热：只数等着用的那几台", async () => {
+		kit.projects = [{ ...ORYN, warmOrbs: 1 }, CORE];
 		kit.orbs = [
-			orb({
-				id: "orb-pool",
-				threadIds: [],
-				pool: "idle",
-				state: "frozen",
-				nestedDocker: true,
-			}),
+			orb({ id: "orb-pool", threadIds: [], pool: "idle", state: "frozen" }),
 			orb({ id: "orb-work" }),
 		];
 		mount(ENV);
-		const card = await screen.findByTestId("project-accel");
-		await waitFor(() =>
-			expect(card.querySelector('[data-pool-orb="orb-pool"]')).not.toBeNull(),
-		);
-		const row = card.querySelector('[data-pool-orb="orb-pool"]') as HTMLElement;
-		expect(row).toHaveTextContent(i18n.t("accel.warm"));
-		expect(row).toHaveTextContent("Docker");
-		expect(row).toHaveTextContent(i18n.t("accel.pool.idle"));
-		expect(card.querySelector('[data-pool-orb="orb-work"]')).toBeNull();
+		const cell = await screen.findByTestId("env-pool");
+		await waitFor(() => expect(cell).toHaveTextContent("1 台"));
+		expect(cell).toHaveTextContent("medium");
 	});
 
-	it("没有预热 orb：开了预热时说明暂不满足条件", async () => {
+	it("预热开了却一台都没有：小问号里写为什么不补", async () => {
 		kit.projects = [{ ...ORYN, warmOrbs: 1 }, CORE];
 		mount(ENV);
-		expect(await screen.findByTestId("pool-empty")).toHaveTextContent(
-			i18n.t("accel.pool.pending"),
-		);
-		expect(await screen.findByTestId("snapshots-empty")).toBeInTheDocument();
+		const cell = await screen.findByTestId("env-pool");
+		await waitFor(() => expect(cell).toHaveTextContent("还没补上"));
+		fireEvent.click(within(cell).getByRole("button", { name: "预热的说明" }));
+		expect(screen.getByRole("tooltip")).toHaveTextContent("72 小时");
 	});
 });
 

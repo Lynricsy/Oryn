@@ -57,7 +57,7 @@ describe("generate_image 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("1 张");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("1 张");
 		expect(container.querySelector(".tv-gi-gallery img.tv-img")).not.toBeNull();
 		expect(container.querySelector(".tv-gi-foot")).toHaveTextContent(
 			"openai · gpt-image-2",
@@ -89,6 +89,6 @@ describe("generate_image 卡片", () => {
 		expect(container.querySelector(".tv-errblock-head")).toHaveTextContent(
 			"No image model could run this request.",
 		);
-		expect(container.querySelector(".tv-meta")).toBeEmptyDOMElement();
+		expect(container.querySelector(".sp-num:not(:empty)")).toBeNull();
 	});
 });

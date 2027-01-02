@@ -51,10 +51,13 @@ describe("security_scan 卡片", () => {
 				},
 			},
 		);
-		expect(q(container, ".tv-name")).toHaveTextContent("xd://security_scan");
-		expect(q(container, ".tv-sum")).toHaveTextContent("preflight");
-		expect(q(container, ".tv-sum")).toHaveTextContent("main");
-		expect(q(container, ".tv-meta .tv-meta-ok")).toHaveTextContent("计划就绪");
+		expect(q(container, ".sp-head")).toHaveAttribute(
+			"title",
+			"xd://security_scan",
+		);
+		expect(q(container, ".sp-obj")).toHaveTextContent("preflight");
+		expect(q(container, ".sp-obj")).toHaveTextContent("main");
+		expect(q(container, ".sp-read .tv-meta-ok")).toHaveTextContent("计划就绪");
 		const body = q(container, ".tv-body");
 		expect(body).toHaveTextContent("sp-1");
 		expect(body).toHaveTextContent("f00dcafe");
@@ -82,9 +85,9 @@ describe("security_scan 卡片", () => {
 				},
 			},
 		);
-		expect(q(container, ".tv-sum")).toHaveTextContent("op-9");
-		expect(q(container, ".tv-meta .tv-meta-err")).toHaveTextContent("失败");
-		expect(q(container, ".tv-meta .tv-meta-warn")).toHaveTextContent(
+		expect(q(container, ".sp-obj")).toHaveTextContent("op-9");
+		expect(q(container, ".sp-read .tv-meta-err")).toHaveTextContent("失败");
+		expect(q(container, ".sp-read .tv-meta-warn")).toHaveTextContent(
 			"2 个发现",
 		);
 		const body = q(container, ".tv-body");
@@ -158,8 +161,8 @@ describe("security_scan 卡片", () => {
 			validation_summary: "可从公网触发",
 			validation_evidence: [{ label: "repro", explanation: "curl 复现" }],
 		});
-		expect(q(container, ".tv-sum")).toHaveTextContent("F-12");
-		expect(q(container, ".tv-meta")).toHaveTextContent("validated");
+		expect(q(container, ".sp-obj")).toHaveTextContent("F-12");
+		expect(q(container, ".sp-read")).toHaveTextContent("validated");
 		const body = q(container, ".tv-body");
 		expect(body?.querySelector(".tv-prose")).toHaveTextContent("可从公网触发");
 		expect(body).toHaveTextContent("curl 复现");
@@ -171,7 +174,7 @@ describe("security_scan 卡片", () => {
 			{ text: "Unknown plan sp-404", isError: true },
 		);
 		expect(q(container, ".tv-card--error")).not.toBeNull();
-		expect(q(container, ".tv-meta")).toBeEmptyDOMElement();
+		expect(q(container, ".sp-num:not(:empty)")).toBeNull();
 		expect(q(container, ".tv-body")).toHaveTextContent("Unknown plan sp-404");
 	});
 });
