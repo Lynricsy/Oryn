@@ -140,6 +140,228 @@ for (const cause of ["自己改的存上了", "对面改了内容"])
 		await expect(field(page)).toHaveValue("第三条前后");
 	});
 
+test.describe("点中后原文还没取到就点进文字框写", () => {
+	const SOURCE = "第三条\n    第二行";
+	const BODY = html(false).replace("第三条", SOURCE);
+
+	/** 第 3 条的原文分两行、带缩进；点中它、点进文字框，原文先扣着。光标放在第 `caret` 个字后面。 */
+	async function early(page: Page, caret: number) {
+		const doc = await open(page);
+		await doc.agent(BODY);
+		await doc.swapped();
+		await drawn(page);
+		const third = await pointOf(page, 2);
+		await page.evaluate(() => {
+			const real = window.fetch;
+			let answer = Promise.withResolvers<boolean>();
+			window.fetch = async (...args) => {
+				const url = args[0] instanceof Request ? args[0].url : String(args[0]);
+				// 面板按版本取原文
+				if (url.includes("version=") && !(await answer.promise))
+					return new Response(null, { status: 500 });
+				return real(...args);
+			};
+			Object.assign(window, {
+				letSource(ok: boolean) {
+					answer.resolve(ok);
+					if (!ok) answer = Promise.withResolvers<boolean>();
+				},
+			});
+		});
+		// WebKit 触屏点普通文字不补 click，选择模式收不到，先用鼠标选中；
+		// 待办 ptd_01MB9S20PXQ9QW75KZTXEGACXA 修好后换回 `hit`
+		if (test.info().project.name === "webkit-touch")
+			await page.mouse.click(...third);
+		else await hit(page, third);
+		await expect(field(page)).toHaveValue("第三条 第二行");
+		const box = await field(page).boundingBox();
+		if (!box) throw new Error("没有文字框");
+		await hit(page, [box.x + box.width / 2, box.y + 20]);
+		await expect(field(page)).toBeFocused();
+		await select(page, caret, caret);
+		return {
+			...doc,
+			letSource: (ok = true) => page.evaluate(`letSource(${ok})`),
+		};
+	}
+
+	const select = (page: Page, from: number, to: number) =>
+		field(page).evaluate(
+			(el, [from, to]) =>
+				(el as HTMLTextAreaElement).setSelectionRange(from, to, "backward"),
+			[from, to] as const,
+		);
+
+	/** 文字框里光标与选区的两端，用 `|` 标出来。 */
+	const shown = (page: Page) =>
+		field(page).evaluate((node) => {
+			const el = node as HTMLTextAreaElement;
+			const { value, selectionStart: a, selectionEnd: b } = el;
+			return a === b
+				? `${value.slice(0, a)}|${value.slice(a)}`
+				: `${value.slice(0, a)}|${value.slice(a, b)}|${value.slice(b)}`;
+		});
+
+	test("在中间接着打：字都留下并存上，光标留在原来那个字后面，缩进照旧", async ({
+		page,
+	}) => {
+		const doc = await early(page, 5);
+		await page.keyboard.type("前");
+		expect(await shown(page)).toBe("第三条 第前|二行");
+		await doc.letSource();
+		await expect.poll(() => shown(page)).toBe("第三条\n    第前|二行");
+		await page.keyboard.type("后");
+		expect(await shown(page)).toBe("第三条\n    第前后|二行");
+		await expect(field(page)).toBeFocused();
+		await expect
+			.poll(doc.source)
+			.toBe(BODY.replace(SOURCE, "第三条\n    第前后二行"));
+		await expect(field(page)).toHaveValue("第三条\n    第前后二行");
+	});
+
+	for (const wrote of [true, false])
+		test(`${wrote ? "写过字" : "还没写"}、选中了一段：原文到了还选着那一段`, async ({
+			page,
+		}) => {
+			const doc = await early(page, 0);
+			if (wrote) await page.keyboard.type("新");
+			const at = wrote ? 1 : 0;
+			await select(page, at + 1, at + 5);
+			await doc.letSource();
+			await expect
+				.poll(() => shown(page))
+				.toBe(`${wrote ? "新" : ""}第|三条\n    第|二行`);
+			expect(
+				await field(page).evaluate(
+					(el) => (el as HTMLTextAreaElement).selectionDirection,
+				),
+			).toBe("backward");
+			await page.keyboard.type("换");
+			expect(await shown(page)).toBe(`${wrote ? "新" : ""}第换|二行`);
+		});
+
+	test("正在组字时原文到了：上屏之后才并进去，不丢字也不重字", async ({
+		page,
+		browserName,
+	}) => {
+		const doc = await early(page, 5);
+		// 输入框的内容在组字期间不许被换掉
+		await field(page).evaluate((el) => {
+			const own = Object.getOwnPropertyDescriptor(
+				HTMLTextAreaElement.prototype,
+				"value",
+			);
+			const swaps: string[] = [];
+			let composing = false;
+			el.addEventListener("compositionstart", () => {
+				composing = true;
+			});
+			el.addEventListener("compositionend", () => {
+				composing = false;
+			});
+			const { get, set } = own as Required<PropertyDescriptor>;
+			Object.defineProperty(el, "value", {
+				configurable: true,
+				get,
+				set(this: HTMLTextAreaElement, v: string) {
+					if (composing && v !== get.call(this)) swaps.push(v);
+					set.call(this, v);
+				},
+			});
+			Object.assign(window, { swaps });
+		});
+		const ime = await composer(page, browserName);
+		await ime.compose("n");
+		await ime.compose("ni");
+		await expect(field(page)).toHaveValue("第三条 第ni二行");
+		await doc.letSource();
+		await drawn(page);
+		await ime.compose("nih");
+		await expect(field(page)).toHaveValue("第三条 第nih二行");
+		await ime.commit("你好");
+		await expect.poll(() => shown(page)).toBe("第三条\n    第你好|二行");
+		expect(await page.evaluate("swaps")).toEqual([]);
+		await ime.compose("a");
+		await ime.commit("啊");
+		await expect.poll(() => shown(page)).toBe("第三条\n    第你好啊|二行");
+		await expect
+			.poll(doc.source)
+			.toBe(BODY.replace(SOURCE, "第三条\n    第你好啊二行"));
+	});
+
+	test("原文没取到：字留在框里也列出来，还能接着写，重试后存上", async ({
+		page,
+	}) => {
+		const doc = await early(page, 5);
+		await page.keyboard.type("前");
+		await doc.letSource(false);
+		const unsaved = page.getByTestId("edit-unsaved");
+		await expect(unsaved).toContainText("第三条 第前二行");
+		await expect(field(page)).toBeFocused();
+		await page.keyboard.type("后");
+		expect(await shown(page)).toBe("第三条 第前后|二行");
+		await expect(unsaved).toContainText("第三条 第前后二行");
+		await unsaved.getByRole("button", { name: "重试" }).click();
+		await doc.letSource();
+		await expect
+			.poll(doc.source)
+			.toBe(BODY.replace(SOURCE, "第三条\n    第前后二行"));
+		await expect(unsaved).toHaveCount(0);
+		await expect(field(page)).toHaveValue("第三条\n    第前后二行");
+	});
+});
+
+/**
+ * 在当前光标处组字。Chromium 走真的输入法通道；Playwright 的 WebKit 没有这个通道，
+ * 按它实际的次序派发组字与输入事件，内容用 `setRangeText` 改。
+ */
+async function composer(page: Page, browserName: string) {
+	if (browserName === "chromium") {
+		const cdp = await page.context().newCDPSession(page);
+		return {
+			compose: (text: string) =>
+				cdp.send("Input.imeSetComposition", {
+					text,
+					selectionStart: text.length,
+					selectionEnd: text.length,
+				}),
+			commit: (text: string) => cdp.send("Input.insertText", { text }),
+		};
+	}
+	const write = (text: string, end: boolean) =>
+		field(page).evaluate(
+			(node, [text, end]) => {
+				const el = node as HTMLTextAreaElement & { imeFrom?: number };
+				const fire = (type: string) =>
+					el.dispatchEvent(
+						new CompositionEvent(type, { data: text, bubbles: true }),
+					);
+				if (el.imeFrom === undefined) {
+					el.imeFrom = el.selectionStart;
+					fire("compositionstart");
+				}
+				fire("compositionupdate");
+				el.setRangeText(text, el.imeFrom, el.selectionEnd, "end");
+				el.dispatchEvent(
+					new InputEvent("input", {
+						data: text,
+						inputType: end ? "insertFromComposition" : "insertCompositionText",
+						isComposing: !end,
+						bubbles: true,
+					}),
+				);
+				if (!end) return;
+				el.imeFrom = undefined;
+				fire("compositionend");
+			},
+			[text, end] as const,
+		);
+	return {
+		compose: (text: string) => write(text, false),
+		commit: (text: string) => write(text, true),
+	};
+}
+
 test("滚动过的页面，新页面还收不到消息时点第 3 条：滚回原处后选中第 3 条", async ({
 	page,
 }) => {

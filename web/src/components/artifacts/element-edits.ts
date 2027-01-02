@@ -6,6 +6,7 @@
  * - 刚打的（`typed`）：每次输入立即写进来，停手 {@link EDIT_SAVE_DELAY_MS} 或离开这个元素时才交出去；
  * - 排队（`queued`）、在途（`sending`）：一个一个发，发的是轮到那一刻的最新内容，在途时又写的留着接着发；
  * - 没存上（`failed`）：请求失败、冲突（文件在别处改过，定不了位），或超长存不了。列在面板里，可以重试、填到别的元素或放弃；
+ * - 还没并进原文（`early`）：完整的原文没取到时写的，取到并进去才算刚打的；取不到也列在没存上的改动里，重试就是再取一次；
  * - 不知道存上没有（`lost`）：应答丢了、当时也查不了。下次发请求前，或有表单在等时再查，查清前不当作失败过时。
  *
  * 元素用「哪个版本的哪个文件里、哪个字节偏移的什么标签」表示（{@link ElementRef}），在选中那一刻就定下来。自己每保存一次，
@@ -30,13 +31,14 @@ import {
 	type EditableProp,
 	type EditableStyle,
 	MAX_EDIT_TEXT_RUNES,
+	sourceTextAt,
 	textElementAt,
 	validEditText,
 } from "../../lib/artifacts/editable";
 import { holdsOnUnload } from "../../lib/leave-page";
 import { showToast } from "../../state/toasts";
 import { describeError } from "../ui/primitives";
-import { landedEdit } from "./edit-landed";
+import { decodeEntities, landedEdit, mergeTyped } from "./edit-landed";
 
 /** 停手多久后保存。 */
 export const EDIT_SAVE_DELAY_MS = 800;
@@ -68,6 +70,22 @@ export interface ElementEdit {
 	sending: ArtifactElementEdit | null;
 	/** 没存上的原因；`error` 为 `null` = 冲突。 */
 	failed: { error: unknown } | null;
+	/** 还没并进原文的文字。 */
+	early: EarlyText | null;
+}
+
+/** 完整的原文还没取到时，对着页面摘录写的文字：并进原文之后才能存。 */
+interface EarlyText {
+	/** 取哪个版本的原文。 */
+	at: ElementRef;
+	excerpt: string;
+	text: string;
+	/** 取到了、等表单来并的原文。 */
+	source: string | null;
+	/** 没取到原文的原因。 */
+	failed: { error: unknown } | null;
+	/** 表单正开着：由它来并，光标和组字要它照看。没开着的取到就并。 */
+	open: boolean;
 }
 
 export interface ElementEditsState {
@@ -222,9 +240,17 @@ function sendable(change: ElementChange): ElementChange {
 		: mergeChange({ style: change.style }, {});
 }
 
-/** 一条里的全部内容，后写的优先。 */
-export const contentOf = (e: ElementEdit): ElementChange =>
+/** 一条里可以存的内容，后写的优先。 */
+const writtenIn = (e: ElementEdit): ElementChange =>
 	mergeChange(e.change, e.typed ?? {});
+
+/** 一条里的全部内容，连同还没并进原文的文字。 */
+export const contentOf = (e: ElementEdit): ElementChange =>
+	e.early ? mergeChange(writtenIn(e), { text: e.early.text }) : writtenIn(e);
+
+/** 这一条没存上的原因；`null` = 没有失败。 */
+export const failureOf = (e: ElementEdit): ElementEdit["failed"] =>
+	e.failed ?? e.early?.failed ?? null;
 
 const editsOf = (s: Session) => s.store.getState().edits;
 const byId = (s: Session, id: number) => editsOf(s).find((e) => e.id === id);
@@ -243,13 +269,13 @@ function remove(s: Session, id: number): void {
 	s.store.setState((st) => ({ edits: st.edits.filter((e) => e.id !== id) }));
 }
 
-/** 这个元素还没确认收下的全部内容；没有时为 `null`。 */
+/** 这个元素还没确认收下的内容；没有时为 `null`。还没并进原文的文字另见 {@link earlyText}。 */
 export function unsavedChange(
 	artifactId: string,
 	el: ElementRef,
 ): ElementChange | null {
 	const e = editAt(sessionOf(artifactId), el);
-	return e ? contentOf(e) : null;
+	return e ? writtenIn(e) : null;
 }
 
 /**
@@ -278,6 +304,21 @@ export function awaitsReply(artifactId: string, el: ElementRef): boolean {
 	);
 }
 
+function addEdit(s: Session, el: ElementRef): ElementEdit {
+	const e: ElementEdit = {
+		id: ++seq,
+		el,
+		typed: null,
+		change: {},
+		queued: false,
+		sending: null,
+		failed: null,
+		early: null,
+	};
+	s.store.setState((st) => ({ edits: [...st.edits, e] }));
+	return e;
+}
+
 /** 主人在表单里改了这个元素：立即留下，停手后保存。`change` 为空 = 正在组字，先占住、不计时。 */
 export function writeElement(
 	artifactId: string,
@@ -285,20 +326,7 @@ export function writeElement(
 	change: ElementChange,
 ): void {
 	const s = sessionOf(artifactId);
-	let e = editAt(s, el);
-	if (!e) {
-		e = {
-			id: ++seq,
-			el,
-			typed: null,
-			change: {},
-			queued: false,
-			sending: null,
-			failed: null,
-		};
-		const added = e;
-		s.store.setState((st) => ({ edits: [...st.edits, added] }));
-	}
+	const e = editAt(s, el) ?? addEdit(s, el);
 	const { id } = e;
 	patch(s, id, { typed: mergeChange(e.typed ?? {}, change) });
 	clearTimeout(s.timers.get(id));
@@ -313,7 +341,114 @@ export function writeElement(
 export function leaveElement(artifactId: string, el: ElementRef): void {
 	const s = sessionOf(artifactId);
 	const e = editAt(s, el);
-	if (e) commit(s, e.id, true);
+	if (!e) return;
+	commit(s, e.id, true);
+	if (!e.early) return;
+	patchEarly(s, e.id, { open: false });
+	landAlone(s, e.id);
+}
+
+/** 正在取的原文，按版本与位置记：表单和早写的文字合用一次请求。 */
+const sources = new Map<string, Promise<string | null>>();
+
+/** 一个元素的完整原文（实体已解码）；文件里对不上这个元素时为 `null`，取不到时抛错。 */
+export function fetchSource(
+	artifactId: string,
+	{ version, path, offset, tag }: ElementRef,
+): Promise<string | null> {
+	const key = [artifactId, version, path, offset].join("\n");
+	let source = sources.get(key);
+	if (!source) {
+		source = fetchArtifactFileBytes(artifactId, version, path)
+			.then((bytes) => {
+				const raw = sourceTextAt(bytes, offset, tag);
+				// 换行与文字框里的写法一致，位置才对得上
+				return raw && decodeEntities(raw).replace(/\r\n?/g, "\n");
+			})
+			.finally(() => sources.delete(key));
+		sources.set(key, source);
+	}
+	return source;
+}
+
+/** 这个元素还没并进原文的文字。 */
+export function earlyText(
+	artifactId: string,
+	el: ElementRef,
+): EarlyText | null {
+	return editAt(sessionOf(artifactId), el)?.early ?? null;
+}
+
+function patchEarly(s: Session, id: number, next: Partial<EarlyText>): void {
+	const early = byId(s, id)?.early;
+	if (early) patch(s, id, { early: { ...early, ...next } });
+}
+
+/** 原文还没取到时写的文字：立即留下，同时去取原文。 */
+export function writeEarly(
+	artifactId: string,
+	el: ElementRef,
+	excerpt: string,
+	text: string,
+): void {
+	const s = sessionOf(artifactId);
+	const e = editAt(s, el) ?? addEdit(s, el);
+	if (e.early) {
+		patchEarly(s, e.id, { text });
+		return;
+	}
+	patch(s, e.id, {
+		early: { at: el, excerpt, text, source: null, failed: null, open: true },
+	});
+	void loadEarly(s, e.id);
+}
+
+/** 表单接手这个元素早写的文字。 */
+export function openEarly(artifactId: string, el: ElementRef): void {
+	const s = sessionOf(artifactId);
+	const e = editAt(s, el);
+	if (e) patchEarly(s, e.id, { open: true });
+}
+
+async function loadEarly(s: Session, id: number): Promise<void> {
+	const at = byId(s, id)?.early?.at;
+	if (!at) return;
+	patchEarly(s, id, { failed: null });
+	let source: string | null = null;
+	let failed: ElementEdit["failed"] = null;
+	try {
+		source = await fetchSource(s.artifactId, at);
+		if (source === null)
+			failed = { error: new Error(i18n.t("artifacts.edit.sourceMissing")) };
+	} catch (error) {
+		failed = { error };
+	}
+	if (!byId(s, id)?.early) return;
+	patchEarly(s, id, { source, failed });
+	if (failed) tellUnsaved(s, failed);
+	else landAlone(s, id);
+}
+
+/** 原文到了：把早写的文字并进去，停手后保存。还没到时为 `null`。 */
+export function landEarly(
+	artifactId: string,
+	el: ElementRef,
+): { text: string; at(position: number): number } | null {
+	const s = sessionOf(artifactId);
+	const e = editAt(s, el);
+	if (!e?.early || e.early.source === null) return null;
+	const { source, excerpt, text } = e.early;
+	const merged = mergeTyped(source, excerpt, text);
+	patch(s, e.id, { early: null });
+	writeElement(artifactId, e.el, { text: merged.text });
+	return merged;
+}
+
+/** 表单没开着时由这里并，并完立即保存。 */
+function landAlone(s: Session, id: number): void {
+	const e = byId(s, id);
+	if (!e?.early || e.early.open) return;
+	if (landEarly(s.artifactId, e.el)) commit(s, id, true);
 }
 
 /** 刚打的字交出去保存。超长的文字还开着表单时留在 `typed` 里，等主人改短。 */
@@ -354,7 +489,7 @@ function finish(s: Session, id: number, failed: ElementEdit["failed"]): void {
 	const e = byId(s, id);
 	if (!e) return;
 	if (isEmpty(e.change)) {
-		if (e.typed) patch(s, id, { sending: null, failed: null });
+		if (e.typed || e.early) patch(s, id, { sending: null, failed: null });
 		else remove(s, id);
 		return;
 	}
@@ -374,7 +509,15 @@ function finish(s: Session, id: number, failed: ElementEdit["failed"]): void {
 				}
 			: (failed ?? e.failed),
 	});
-	if (!failed || s.panels > 0) return;
+	if (failed) tellUnsaved(s, failed);
+}
+
+/** 没有面板列着时另外提示。 */
+function tellUnsaved(
+	s: Session,
+	failed: NonNullable<ElementEdit["failed"]>,
+): void {
+	if (s.panels > 0) return;
 	showToast({
 		id: `element-edit:${s.artifactId}`,
 		tone: "err",
@@ -493,16 +636,20 @@ export function retryEdit(artifactId: string, id: number): void {
 	const s = sessionOf(artifactId);
 	commit(s, id);
 	enqueue(s, id);
+	if (byId(s, id)?.early?.failed) void loadEarly(s, id);
 }
 
 /** 放弃一条没存上的改动；之后又打的字不在其中，照样保存。 */
 export function discardEdit(artifactId: string, id: number): void {
 	const s = sessionOf(artifactId);
-	if (!byId(s, id)?.typed) {
+	const e = byId(s, id);
+	// 还在等原文的文字不算没存上
+	const early = e?.early?.failed ? null : (e?.early ?? null);
+	if (!e?.typed && !early) {
 		remove(s, id);
 		return;
 	}
-	patch(s, id, { change: {}, failed: null });
+	patch(s, id, { change: {}, failed: null, early });
 	commit(s, id);
 }
 
@@ -519,7 +666,10 @@ export function moveEdit(artifactId: string, id: number, el: ElementRef): void {
 /** 这个元素有没有还没落成版本的输入。 */
 export function isEditing(artifactId: string, el: ElementRef): boolean {
 	const s = sessionOf(artifactId);
-	return editsOf(s).some((e) => e.typed) || editAt(s, el) !== undefined;
+	return (
+		editsOf(s).some((e) => e.typed || (e.early && !e.early.failed)) ||
+		editAt(s, el) !== undefined
+	);
 }
 
 /** 面板登记自己正列着没存上的改动；返回注销函数。 */
@@ -566,7 +716,7 @@ export function useElementEdits(artifactId: string): ElementEditsState {
 
 export function useHasUnsavedEdits(artifactId: string): boolean {
 	return useStore(sessionOf(artifactId).store, (s) =>
-		s.edits.some((e) => e.failed),
+		s.edits.some((e) => failureOf(e) !== null),
 	);
 }
 
