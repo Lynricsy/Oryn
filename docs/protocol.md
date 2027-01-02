@@ -846,6 +846,19 @@ orb 镜像带一块常驻的 X11 桌面（Xvnc `:1` + openbox），Chromium 由 
 |`desktop.state`|`LinkCtlDesktopStateParams{displayReady, browser, profileId?, profileMode?, readonlyReason?, dirty, control?, proxy?}`（`readonlyBy` 已废弃、恒空；`control` 见「桌面控制状态」，旧 orbd 省略；`proxy` 见「M36」）|orbd→orynd 通知，**全量**。发送时机：任一字段变化、link 建立后（脏标记 + 单发送者，断连时丢弃、重连必补发）。控制面写 `orb_desktops` 镜像（`reported=1`；`control` 以 JSON 存 `orb_desktops.control`），经 WS `orb` 消息推送（`Orb.desktop`）；`browser` 不合法丢弃；orb 为 `deleting` / `deleted` 时不写。控制面以库为准纠正上报的模式：orbd 报只读而库里它仍是当前修订与代数的持有者 → `PUT …&keep=1&mode=exclusive`；orbd 报独占而库里是只读 → 重发 `profile.mode`|
 |`profile.mode`|`LinkCtlProfileModeParams{profileId, mode, reason}` → `LinkCtlOkResult`（`by` / `byThreadId` 已废弃，不发送也不采用）|orynd→orbd 请求（10s，失败只记日志）。目前只在接管时发给原持有者：`{mode:"readonly", reason:"taken_over"}`，不带接管方的任何信息（标记文件 orb 内 agent 可读）；界面上的「已被〈线程〉接管」取自控制面库。orbd 只在标记的 `profileId` 相同时生效（否则错误 `profile_mismatch`）：标记改为只读、`dirty=false`、浏览器与标签页不动，之后导出一律 409 `profile_readonly`。`mode=exclusive` → `invalid_params`（独占只能经重新装载取得）。丢失无害：控制面按围栏代数丢弃迟到的保存，下次同步的 `PUT /desktop/profile` 也带 `mode`|
 
+### 桌面剪贴板的临时借用
+
+网页在桌面 WS 地址上带 `clipboard=1`，控制面在 `desk` 流头带 `clipboard:true`。只有应答行也带 `clipboard:true` 时，控制面才在第一段 RFB 之前给网页一个文本帧 `clipboard=1:<displayId>`。`displayId` 由 orbd 在每次启动 Xvnc 时随机生成。任一端是旧版就继续双向透传原始 RFB，网页仍用记下的纯文本还原。
+
+协商成功后，控制面按网页消息的原顺序给每条上行消息加 4 字节大端长度（最高位标记文本帧）。二进制帧仍是 RFB；反向不分帧。文本帧只有以下用途：
+
+- `save` 或 `save:` 后跟网页记下的桌面文字（能放进一帧时）：软键盘借用 CLIPBOARD 前，orbd 先取原件，再转发 RFB 通知。收到 `restore`、连接断开或最后一次借用过去 3 秒时，若仍是 Xvnc 持有就归还；新复制或主动清空优先。PRIMARY 不参与。
+- `put:` 后跟 UTF-8 文字：本机粘贴或「发送到桌面」，由 orbd 持有新文字。`UTF8_STRING` 保留原文，`STRING` 和 `TEXT` 按 TigerVNC 的 Latin-1 规则把不能表示的码点各换成一个 `?`。X11 接手失败时只记失败、不记内容，改走 VNC。超过 WS 单帧上限（含前缀 1 MiB）时先发 `forget` 取消借用，再按原样走 noVNC，不代管。
+- 只在内存保管一份，不记历史，随显示进程冻结和恢复，显示重建时消失。原件最多 64 个目标、所有格式合计 16 MiB，按原类型和位宽提供，包括图片、富文本和文件列表。支持双向 INCR（分块传输）；同一份原件不重复取。超限只记录上限，不记内容。
+- 保存、归还、发送的 X11 操作各限 500 毫秒（含握手）。先取纯文字，再取 PNG 和其余格式。应用拒绝的格式跳过，超时或超限保留已经取全的格式。原应用不响应，或声明能给文字却没交出时，用网页的文字兜底；明确只有图片等非文字格式时不掺旧文字。发现密码提示（如 `x-kde-passwordManagerHint`）则不存、不恢复，也不用网页兜底。X11 没有通用的密码或过期时间字段，无标记的定时清空内容无法区分。
+- 只有同一块屏且显示实例标识相同才沿用粘贴记录。显示重建、切换屏幕和旧协议连接重新记录。打字后立即 Ctrl+V 先归还再发按键，本机文字没变就不覆盖桌面里新复制的图片等内容。仅在断线时等 Xvnc 处理在途通知，正常归还不等。
+- 仅当手动粘贴遇到软键盘仍在输入时，网页最多等 1 秒让它收尾。归还后先发粘贴，给远端程序 80 毫秒插入文字，再按顺序发这段时间里的按键（含松键）、点击和拖动。单纯移动指针不等。断线、换屏、切到仅观看或窗口失焦即丢掉待发动作，释放等候前远端按住的键。平时物理键仍由 noVNC 直接处理。
+
 ### Profile 的三种选用方式（`BrowserProfileMode`）
 
 建线程（`CreateThreadRequest.profileMode`）与切换（`OrbDesktopProfilePut.profileMode`）都带这个枚举，缺省 `exclusive`：

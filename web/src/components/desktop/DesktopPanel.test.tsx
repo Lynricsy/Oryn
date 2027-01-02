@@ -1221,6 +1221,116 @@ describe("DesktopPanel 剪贴板", () => {
 		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
 	});
 
+	it("新版同屏断线重连，本机文字没变的 Ctrl+V 仍粘贴桌面新复制的图片", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const connect = () => {
+			const s = last();
+			act(() => {
+				s.h.onManagedClipboard?.("display-a");
+				s.h.onStatus("connected");
+			});
+			return s;
+		};
+		const first = connect();
+		paste(first.canvas, "本机 A");
+		// 桌面内新复制的是图片，noVNC 不会发文字通知。
+		act(() => first.h.onStatus("closed", 1006));
+		act(() => vi.advanceTimersByTime(RETRY_MS[0]));
+		const second = connect();
+		expect(second).not.toBe(first);
+		fireEvent.keyDown(second.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(second.canvas, "本机 A");
+		expect(second.paste).not.toHaveBeenCalled();
+		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
+		paste(second.canvas, "本机 B");
+		expect(second.paste).toHaveBeenCalledWith("本机 B");
+	});
+
+	it("显示重建后，同屏本机文字没变也要重新发送", () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const first = last();
+		act(() => {
+			first.h.onManagedClipboard?.("display-a");
+			first.h.onStatus("connected");
+		});
+		paste(first.canvas, "本机 A");
+		act(() => first.h.onStatus("closed", 1006));
+		act(() => vi.advanceTimersByTime(RETRY_MS[0]));
+		const second = last();
+		act(() => {
+			second.h.onManagedClipboard?.("display-b");
+			second.h.onStatus("connected");
+		});
+		fireEvent.keyDown(second.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(second.canvas, "本机 A");
+		expect(second.paste.mock.calls).toEqual([["本机 A"]]);
+		expect(second.sendKey.mock.calls).toEqual([[0x76]]);
+	});
+
+	it("刚打完汉字就按 Ctrl+V：先归还，再发 V，不重贴汉字", async () => {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const s = last();
+		act(() => {
+			s.h.onManagedClipboard?.("display-a");
+			s.h.onStatus("connected");
+		});
+		paste(s.canvas, "本机 A");
+		act(() => s.h.onClipboard("桌面 B"));
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		expect(s.offer).toHaveBeenCalled();
+		s.paste.mockClear();
+		s.sendKey.mockClear();
+		fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+		paste(s.canvas, "本机 A");
+		expect(s.paste.mock.calls).toEqual([["桌面 B", true]]);
+		expect(s.sendKey.mock.calls).toEqual([[0x76]]);
+		expect(s.paste).toHaveBeenCalledBefore(s.sendKey);
+	});
+
+	it("等待归还时按住 Ctrl 连粘两次：两次都只发 V，不中途松 Ctrl", async () => {
+		touch();
+		uiStore.setState({ panelMax: true });
+		const { threadId } = setup(READY);
+		mount(threadId);
+		const s = last();
+		act(() => {
+			s.h.onManagedClipboard?.("display-a");
+			s.h.onStatus("connected");
+		});
+		paste(s.canvas, "本机 A");
+		act(() => s.h.onClipboard("桌面 B"));
+		fireEvent.click(screen.getByTestId("desktop-keyboard"));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.compositionEnd(screen.getByTestId("desktop-kb-input"), {
+			data: "你好",
+		});
+		s.paste.mockClear();
+		s.sendKey.mockClear();
+		for (let i = 0; i < 2; i++) {
+			fireEvent.keyDown(s.canvas, { key: "v", code: "KeyV", ctrlKey: true });
+			paste(s.canvas, "本机 A");
+		}
+		expect(s.sendKey).not.toHaveBeenCalled();
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		expect(s.paste.mock.calls).toEqual([["桌面 B", true]]);
+		expect(s.sendKey.mock.calls).toEqual([[0x76]]);
+		await act(() => vi.advanceTimersByTimeAsync(100));
+		expect(s.sendKey.mock.calls).toEqual([[0x76], [0x76]]);
+		expect(s.paste).toHaveBeenCalledBefore(s.sendKey);
+	});
+
 	it("仅观看时不截获 Ctrl+V，也不发送粘贴内容", () => {
 		uiStore.setState({ desktopControl: false });
 		const { threadId } = setup(READY);
@@ -1274,7 +1384,7 @@ describe("DesktopPanel 剪贴板", () => {
 		await act(() => vi.advanceTimersByTimeAsync(3000));
 		vi.useRealTimers();
 		expect(s.offer.mock.calls).toEqual([["你好"]]);
-		expect(s.paste.mock.calls).toEqual([[kept]]);
+		expect(s.paste.mock.calls).toEqual([[kept, true]]);
 	});
 
 	/** 手机整屏接管着，桌面里原来复制着「原来的」，刚打完「你好」 */
@@ -1316,7 +1426,7 @@ describe("DesktopPanel 剪贴板", () => {
 		});
 		await act(async () => take());
 		await waitFor(() => expect(controlCalls()).toHaveLength(1));
-		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+		expect(s.paste.mock.calls).toEqual([["原来的", true]]);
 	});
 
 	it("远端一直不来取：「交还」最多等一秒", async () => {
@@ -1325,7 +1435,7 @@ describe("DesktopPanel 剪贴板", () => {
 		await waitFor(() => expect(controlCalls()).toHaveLength(1), {
 			timeout: 1400,
 		});
-		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+		expect(s.paste.mock.calls).toEqual([["原来的", true]]);
 	});
 
 	it("打完汉字马上点「完成」：剪贴板放回去之后才作答", async () => {
@@ -1342,7 +1452,7 @@ describe("DesktopPanel 剪贴板", () => {
 		fireEvent.click(screen.getByTestId("desktop-done"));
 		await act(async () => take());
 		await waitFor(() => expect(answerUi).toHaveBeenCalledTimes(1));
-		expect(s.paste.mock.calls).toEqual([["原来的"]]);
+		expect(s.paste.mock.calls).toEqual([["原来的", true]]);
 	});
 
 	it.each([

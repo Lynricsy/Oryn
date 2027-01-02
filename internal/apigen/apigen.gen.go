@@ -18314,10 +18314,15 @@ type LinkCtlWorktreeRemoveResult struct {
 
 // LinkDeskReply orbd 对 `desk` 流的应答行
 type LinkDeskReply struct {
+	Clipboard *bool `json:"clipboard,omitempty"`
+
 	// Code `ok=false` 时：`display_unavailable`（显示未就绪）、`failed`（连 Xvnc 的 socket 失败，5s）、`screen_unavailable`（M45：屏幕 id 不合法或拉起失败）
-	Code    *string `json:"code,omitempty"`
-	Message *string `json:"message,omitempty"`
-	Ok      bool    `json:"ok"`
+	Code *string `json:"code,omitempty"`
+
+	// DisplayID 剪贴板协商时返回的显示实例标识，每次重建 Xvnc 后改变。
+	DisplayID *string `json:"displayId,omitempty"`
+	Message   *string `json:"message,omitempty"`
+	Ok        bool    `json:"ok"`
 }
 
 // LinkDesktopScreen 一块屏的状态（M45，`desktop.state` 的 `screens[]` 与本机 API `/desktop/screens*`）；字段含义同 `LinkCtlDesktopStateParams` 顶层同名字段
@@ -18461,7 +18466,10 @@ type LinkStreamCtlT string
 // Xvnc（unix socket `$HOME/.oryn/vnc.sock`）之间的原始 RFB 字节。只有 hello `features` 含 `desktop` 的 orbd 才接受。
 // M45：`screen` 选屏（缺省 `main`，只有 hello 含 `desktop-screens` 的 orbd 认识）；目标屏不存在或已 park 时 orbd 先拉起它再对接，
 // 拉起失败回 `screen_unavailable`，绝不退回别的屏。
+// 双方都指定 clipboard=true 时，发给 orbd 的每一帧前带 4 字节大端长度，最高位为 1 表示剪贴板命令，否则是 RFB；反向仍为原始 RFB。
 type LinkStreamDesk struct {
+	Clipboard *bool `json:"clipboard,omitempty"`
+
 	// Screen 要对接的屏幕（M45）；省略 = `main`
 	Screen *LinkDesktopScreenID `json:"screen,omitempty"`
 	T      LinkStreamDeskT      `json:"t"`
