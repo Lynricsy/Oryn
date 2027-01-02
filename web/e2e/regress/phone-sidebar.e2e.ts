@@ -207,3 +207,24 @@ test("横过来：左边一列收得起、再打得开，底下那页不动", as
 		expect(new URL(page.url()).pathname).toBe(`/t/${THREAD}`);
 	}
 });
+
+test("横过来：点左列的分区只是看，不弹键盘；点「＋」才聚焦输入框", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 952, height: 440 });
+	await page.goto("/projects");
+	const column = page.locator(".ps[data-land]");
+	const box = page.locator("main").getByRole("textbox").first();
+	await column.locator('[data-tab="threads"]').click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect(box).toBeVisible();
+	// 聚焦发生在首页挂载时：输入框已经露出来，再多等一会儿也不该聚焦
+	await page.waitForTimeout(400);
+	await expect(box).not.toBeFocused();
+	await column.locator(".ps-new").click();
+	await expect(box).toBeFocused();
+	await column.locator('[data-tab="projects"]').click();
+	await expect(page).toHaveURL(/\/projects/);
+	await column.locator(".ps-new").click();
+	await expect(box).toBeFocused();
+});
