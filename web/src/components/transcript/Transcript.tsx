@@ -43,6 +43,7 @@ import {
 	parseIrcCustomMessage,
 } from "../../lib/custom-messages";
 import { motionAllowed } from "../../lib/motion";
+import { OWNER_TOOK_OVER, type Recovery, turnHeld } from "../../lib/recovery";
 import { RowRevealedContext } from "../../lib/reveal-open";
 import {
 	type ModelSourceRecord,
@@ -67,6 +68,8 @@ import { RecoveredContext } from "../../tool-render/step-context";
 import { recoveredIn } from "../../tool-render/steps/info";
 import { askAnswered, isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
+import type { Held } from "../recovery/HeldCard";
+import { heldRow, useHeldRecovery } from "../recovery/use-held";
 import type { RewindTranscriptState } from "../thread/RewindMode";
 import { setComposerText } from "../thread/rewind";
 import { Badge } from "../ui/data";
@@ -132,7 +135,13 @@ import {
 import { QuestionList } from "./QuestionList";
 import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
-import { cancelPendingReveal, findRevealHit, registerRevealer } from "./reveal";
+import {
+	cancelPendingReveal,
+	findRevealHit,
+	registerEnder,
+	registerRevealer,
+	revealEntry,
+} from "./reveal";
 import { transcriptSelection } from "./selection-context";
 import { createStepMerge } from "./steps-view";
 import { TouchRail } from "./TouchRail";
@@ -364,6 +373,8 @@ function ItemView({
 	turnStart,
 	latest,
 	retry,
+	held,
+	dropped,
 	tail,
 }: {
 	item: BubbleRow;
@@ -375,6 +386,10 @@ function ItemView({
 	latest?: LatestTurn;
 	/** 挂在这一行的连续失败（见 `retry-errors.ts`）。 */
 	retry?: ModelRetry;
+	/** 挂在这一行下面的等额度卡（见 `recovery/use-held.ts`）。 */
+	held?: Held;
+	/** 主人接手了、不再等的那次失败。 */
+	dropped?: Recovery;
 }): ReactNode {
 	const { t } = useTranslation();
 	switch (item.kind) {
@@ -410,6 +425,8 @@ function ItemView({
 					reacts={item.reacts}
 					latest={latest}
 					retry={retry}
+					held={held}
+					dropped={dropped}
 					tail={tail}
 				/>
 			);
@@ -1152,14 +1169,55 @@ export const Transcript = memo(function Transcript({
 	const rewinding = rewind !== undefined;
 	// 整轮折叠（T01）：过程收成回合头下的一行，点开看全部；主线气泡与 Rewind 预览不折。
 	// 停下等主人确认（awaiting_input）的回合仍在进行，照旧摊开
+	// 在等额度、停下等主人定的也没收场
+	const recovery = useHeldRecovery(
+		threadId,
+		working,
+		pendingPrompts.length > 0,
+	);
 	const turnOpen =
 		working ||
+		turnHeld(recovery) ||
 		(busy === undefined && (indexState ?? ownState) === "awaiting_input");
 	const openTurn = turnOpen ? turns.openStart : undefined;
 	const retries = useMemo(
 		() =>
 			mainline || rewinding ? NO_RETRIES : retryErrors(rows, turns.starts),
 		[mainline, rewinding, rows, turns.starts],
+	);
+	/** 主人接手了、不再等的那条失败 */
+	const droppedEntry =
+		recovery?.reason === OWNER_TOOK_OVER ? recovery.entryId : undefined;
+	const heldIndex = useMemo(
+		() =>
+			mainline || rewinding || readOnly || !turnHeld(recovery)
+				? undefined
+				: heldRow(rows),
+		[mainline, rewinding, readOnly, recovery, rows],
+	);
+	const previous = useMemo(() => {
+		if (heldIndex === undefined) return undefined;
+		for (let i = heldIndex - 1; i >= 0; i--) {
+			const row = rows[i];
+			if (row?.kind === "message" && row.message.role === "user") break;
+			if (row?.kind === "message" && row.entryId)
+				return { entryId: row.entryId, seq: row.seq };
+		}
+		return undefined;
+	}, [heldIndex, rows]);
+	const held = useMemo<Held | undefined>(
+		() =>
+			recovery && heldIndex !== undefined
+				? {
+						recovery,
+						...(previous && {
+							onPrevious: () => {
+								revealEntry(threadId, previous);
+							},
+						}),
+					}
+				: undefined,
+		[recovery, heldIndex, previous, threadId],
 	);
 	const folds = useMemo(
 		() =>
@@ -2396,6 +2454,10 @@ export const Transcript = memo(function Transcript({
 		[scrollToEnd, cancelJump],
 	);
 	useImperativeHandle(latestRef, () => () => jumpToEnd("jump"), [jumpToEnd]);
+	useEffect(
+		() => registerEnder(threadId, () => jumpToEnd("jump")),
+		[threadId, jumpToEnd],
+	);
 	useEffect(() => onAtBottom?.(atBottom), [onAtBottom, atBottom]);
 	rowTarget.current = (key, top, edge) => {
 		const row = rows.findIndex((r) => rowKeyOf(r) === key);
@@ -3126,6 +3188,14 @@ export const Transcript = memo(function Transcript({
 										}
 										latest={latest?.index === v.index ? latest : undefined}
 										retry={retries.lines.get(v.index)}
+										held={v.index === heldIndex ? held : undefined}
+										dropped={
+											droppedEntry !== undefined &&
+											item.kind === "message" &&
+											item.entryId === droppedEntry
+												? recovery
+												: undefined
+										}
 										tail={tails.get(v.index)}
 									/>
 								</RowRevealedContext.Provider>
@@ -3164,7 +3234,8 @@ export const Transcript = memo(function Transcript({
 									</div>
 								)}
 								<AwaitingReplyContext.Provider value={awaiting}>
-									{footer}
+									{/* 等额度的卡自己写着在等、马上接着做：不再出「工作中」「已停止」那一行，接上时它撤走也会让正文挪一下 */}
+									{heldIndex === undefined ? footer : <div className="h-4" />}
 								</AwaitingReplyContext.Provider>
 							</>
 						)}
@@ -3190,6 +3261,10 @@ export const Transcript = memo(function Transcript({
 		latest,
 		tails,
 		retries.lines,
+		heldIndex,
+		held,
+		recovery,
+		droppedEntry,
 		runs,
 		pendingPrompts,
 		liveStart,

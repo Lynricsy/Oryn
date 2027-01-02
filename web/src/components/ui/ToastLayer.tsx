@@ -3,22 +3,30 @@
  * 弹窗开着时背后的页面整体 `inert`，这一层不在其中（标记见 `lib/modal.ts` 的 `OVER_MODAL`）：提示里的「打开」「撤销」
  * 点得到，点它也不会落到遮罩上把弹窗关掉；键盘用 Tab 从弹窗走过来，读屏经弹窗的 `aria-owns` 到达。
  */
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	type RefObject,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import { OVER_MODAL, refocusModal } from "../../lib/modal";
 
 export function ToastLayer({
 	id,
 	className,
+	style,
 	children,
 }: {
 	/** 弹窗的 `aria-owns` 用它指向这一层，页面内唯一 */
 	id: string;
 	className?: string;
+	style?: CSSProperties | undefined;
 	children: ReactNode;
 }): ReactNode {
 	return createPortal(
-		<div id={id} {...{ [OVER_MODAL]: "" }} className={className}>
+		<div id={id} {...{ [OVER_MODAL]: "" }} className={className} style={style}>
 			{children}
 		</div>,
 		document.body,

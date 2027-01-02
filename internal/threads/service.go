@@ -147,12 +147,19 @@ type Service struct {
 	// rewrote 供测试在就绪流程重写完一条消息时改变外部状态；nil = 不通知。
 	rewrote func(key string)
 	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
-	swapWaitsResize func(orbID string)
-	cfg             Config
-	st              *store.Store
-	orbs            Orbs
-	sink            atomic.Pointer[sinkBox]
-	obs             atomic.Pointer[observerList]
+	swapWaitsResize  func(orbID string)
+	cfg              Config
+	st               *store.Store
+	orbs             Orbs
+	sink             atomic.Pointer[sinkBox]
+	obs              atomic.Pointer[observerList]
+	recoveryWake     chan struct{}
+	runtimeQuota     atomic.Pointer[quota.Service]
+	recoveryOff      atomic.Bool
+	recoveryCards    atomic.Bool
+	recoverySettings sync.Mutex
+	recoveryVersions sync.Map // threadID → 已通知的登记版本，防止每条普通消息都触发收尾
+	recoveryWaits    sync.Map // threadID → 正在等环境的领取；停止、换代时及时让出唤醒名额
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -320,25 +327,26 @@ func New(cfg Config, st *store.Store, orbs Orbs) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{
 		cfg: cfg, st: st, orbs: orbs, ctx: ctx, cancel: cancel,
-		turnPrefix:  "cp-" + rand.Text()[:8] + "-",
-		cmdIDPrefix: newCmdIDPrefix(),
-		recallWait:  defaultRecallWait,
-		sendCheck:   defaultSendCheck,
-		startCheck:  defaultStartCheck,
-		answerWait:  defaultAnswerWait,
-		stateRetry:  stateRetryEvery,
-		threads:     map[string]*thread{},
-		resetOwed:   map[entryFile]bool{},
-		orbStates:   map[string]orbCache{},
-		touched:     map[string]time.Time{},
-		userTouch:   map[string]time.Time{},
-		blobs:       map[string]*blobFetch{},
-		activity:    map[string]string{},
-		checkedBy:   map[string]string{},
-		subagents:   map[string][]rosterEntry{},
-		agentFail:   map[string]string{},
-		agentCrash:  map[string]*apigen.ThreadError{},
-		swapRunning: map[string]bool{},
+		recoveryWake: make(chan struct{}, 1),
+		turnPrefix:   "cp-" + rand.Text()[:8] + "-",
+		cmdIDPrefix:  newCmdIDPrefix(),
+		recallWait:   defaultRecallWait,
+		sendCheck:    defaultSendCheck,
+		startCheck:   defaultStartCheck,
+		answerWait:   defaultAnswerWait,
+		stateRetry:   stateRetryEvery,
+		threads:      map[string]*thread{},
+		resetOwed:    map[entryFile]bool{},
+		orbStates:    map[string]orbCache{},
+		touched:      map[string]time.Time{},
+		userTouch:    map[string]time.Time{},
+		blobs:        map[string]*blobFetch{},
+		activity:     map[string]string{},
+		checkedBy:    map[string]string{},
+		subagents:    map[string][]rosterEntry{},
+		agentFail:    map[string]string{},
+		agentCrash:   map[string]*apigen.ThreadError{},
+		swapRunning:  map[string]bool{},
 	}
 	s.blobBudget = newByteBudget(maxBlobInflightBytes)
 	s.sink.Store(&sinkBox{nopSink{}})
@@ -1155,7 +1163,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
 		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if r := s.results.Load(); r != nil && t.kind == KindWork && !t.hidden && !t.main {
-		t.result.transition(ev, t.lastSeq)
+		t.result.transition(ev, t.lastSeq, s.RecoveryEnabled())
 	}
 	if err := s.saveState(ctx, t, now, markUnread || t.stateUnsaved != 0); err != nil {
 		slog.Warn("threads: 写入线程状态失败，稍后补写", "thread", t.id, "state", st, "err", err)
@@ -1186,7 +1194,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 // 「已 idle 却未记未读」的中间态。调用方持有 t.mu。
 func (s *Service) saveState(ctx context.Context, t *thread, at int64, unread bool) error {
 	p := db.SetThreadStateParams{State: t.state, StateChangedAt: at, ID: t.id}
-	finishRecovery := s.cfg.RecoveryQuota != nil && t.state == StateAwaitingInput
+	finishRecovery := s.RecoveryEnabled() && t.state == StateAwaitingInput
 	if !unread && t.result.pending == nil && !finishRecovery {
 		return s.st.Q.SetThreadState(ctx, p)
 	}
@@ -1280,6 +1288,35 @@ func (s *Service) publish(ctx context.Context, id string) {
 		return
 	}
 	s.out().IndexUpsert(api)
+	if s.RecoveryEnabled() && row.Kind == KindWork {
+		if value, ok := s.recoveryWaits.Load(id); ok {
+			wait := value.(*recoveryWait)
+			if r := api.Recovery; r == nil || r.ID != wait.id || r.Revision != wait.revision {
+				wait.cancel()
+			}
+		}
+		if r := api.Recovery; r != nil {
+			version := struct {
+				id  string
+				rev int64
+			}{r.ID, r.Revision}
+			if prev, _ := s.recoveryVersions.Swap(id, version); prev == version {
+				return
+			}
+		} else if _, known := s.recoveryVersions.LoadAndDelete(id); !known {
+			return
+		}
+		for _, o := range *s.obs.Load() {
+			if ro, ok := o.(interface{ RecoveryChanged(string) }); ok {
+				ro.RecoveryChanged(id)
+			}
+		}
+	}
+}
+
+// RecoveryEnabled 表示有恢复状态需要处理。关闭后仍可展示旧卡、收尾已发回合，不代表允许新登记。
+func (s *Service) RecoveryEnabled() bool {
+	return s.recoverySource() != nil && (!s.recoveryOff.Load() || s.recoveryCards.Load())
 }
 
 // publishParent 在子线程增删或跨越 idle 边界后推送父线程摘要（childCount / childDoneCount 随之更新）。
@@ -1523,7 +1560,7 @@ func (e *eventQueue) run(ctx context.Context, fn func(context.Context, OrbEvent)
 // ReconcileOwnerStop 停机提交后唤醒暂存回答的等待者、刷新额度等待，不依赖随后是否有状态变化。
 func (s *Service) ReconcileOwnerStop(orbID string) {
 	h := s.heldAnswers.Load()
-	if h == nil && s.cfg.RecoveryQuota == nil {
+	if h == nil && !s.RecoveryEnabled() {
 		return
 	}
 	ids, err := s.st.Reader().ListThreadIDsByOrb(s.ctx, &orbID)
@@ -1535,7 +1572,7 @@ func (s *Service) ReconcileOwnerStop(orbID string) {
 		if h != nil {
 			h.reconcile(id)
 		}
-		if s.cfg.RecoveryQuota != nil {
+		if s.RecoveryEnabled() {
 			s.Publish(s.ctx, id)
 		}
 	}

@@ -72,7 +72,10 @@ func TestRecoverySameKey(t *testing.T) {
 			send := func() error { return l.s.CommandKeyed(l.ctx, th.id, "resend-001", frame, noReply) }
 			require.NoError(t, send())
 			first := recvFrame(t, a)
-			_, err := l.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at) VALUES (?,'next','m','failed','lab','m','waiting','quota',1,2)`, th.id)
+			card, err := l.st.Reader().GetRecoveryCard(l.ctx, th.id)
+			require.NoError(t, err)
+			require.Nil(t, card.DueAt)
+			_, err = l.st.DB.Exec(`UPDATE thread_recoveries SET id='next',phase='waiting',reason='quota',since=1,due_at=2 WHERE thread_id=?`, th.id)
 			require.NoError(t, err)
 			require.NoError(t, send())
 			require.Equal(t, "next", l.load(th).ID)

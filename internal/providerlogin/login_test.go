@@ -148,6 +148,14 @@ func TestLoginRPCBrowser(t *testing.T) {
 
 func TestLoginRPCDevice(t *testing.T) {
 	l, changes := loginFixture(t, "hold")
+	var keys []string
+	l.credentials = func(p string, key, login bool) {
+		if key && !login {
+			keys = append(keys, p)
+		} else {
+			keys = append(keys, "unexpected")
+		}
+	}
 	flow, err := l.begin(t.Context(), "openai-codex-device")
 	require.NoError(t, err)
 	assert.Equal(t, "ABCD-2345", flow.DeviceCode)
@@ -160,16 +168,24 @@ func TestLoginRPCDevice(t *testing.T) {
 	require.NoError(t, l.setKey(t.Context(), " test-only "))
 	require.NoError(t, l.logout(t.Context(), "anthropic", 42))
 	assert.EqualValues(t, 2, changes.Load())
+	assert.Equal(t, []string{"stencil"}, keys, "取消和登出都不能解除等待")
 }
 
 func TestLoginRPCDeviceCompletesWithoutInput(t *testing.T) {
 	l, changes := loginFixture(t, "device")
+	var loggedIn string
+	l.credentials = func(p string, key, login bool) {
+		if !key && login {
+			loggedIn = p
+		}
+	}
 	flow, err := l.begin(t.Context(), "openai-codex-device")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		got, err := l.poll(flow.ID)
 		return err == nil && got.State == "complete" && got.DeviceCode == ""
 	}, 3*time.Second, 10*time.Millisecond)
+	assert.Equal(t, "openai-codex", loggedIn)
 	assert.EqualValues(t, 1, changes.Load())
 }
 

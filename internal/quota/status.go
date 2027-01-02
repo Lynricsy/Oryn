@@ -74,11 +74,11 @@ type rereader struct {
 
 // do 离上次够久时以 refresh = true 调用 read，否则以 false 调用并沿用上次重读的结果：刚才没读到，旧数就仍不能当成新的。
 // since 是手上的数对应的那次重读从何时开始，比它还旧的读数是没重读到的。
-func (r *rereader) do(ctx context.Context, now func() time.Time, read func(refresh bool, since time.Time) error) error {
+func (r *rereader) do(ctx context.Context, now func() time.Time, force bool, read func(refresh bool, since time.Time) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	start := now()
-	if start.Sub(r.at) < rereadEvery {
+	if !force && start.Sub(r.at) < rereadEvery {
 		return cmp.Or(read(false, r.since), r.err)
 	}
 	err := read(true, start)
@@ -100,7 +100,7 @@ func (r *rereader) do(ctx context.Context, now func() time.Time, read func(refre
 // （signed_out 重新登录，unreadable 去设置里换令牌或密钥）。这时停下，不要把空的时间当成「现在」。不要在 CheckAt 之前反复问，
 // 也不要跳过这一问直接重试。已经定好恢复时间的照原来的时间来，见 docs/relay-quota.md。
 func (s *Service) Status(ctx context.Context, provider, model string) (apigen.QuotaStatus, error) {
-	accounts, err := s.read(ctx, provider, false)
+	accounts, err := s.read(ctx, provider, false, false)
 	if err != nil {
 		return apigen.QuotaStatus{}, err
 	}
@@ -108,7 +108,7 @@ func (s *Service) Status(ctx context.Context, provider, model string) (apigen.Qu
 	if settled || len(accounts) == 0 {
 		return out, nil
 	}
-	if accounts, err = s.read(ctx, provider, true); err != nil {
+	if accounts, err = s.read(ctx, provider, true, false); err != nil {
 		if ctx.Err() != nil {
 			return apigen.QuotaStatus{}, err
 		}
@@ -138,7 +138,20 @@ type window struct {
 	known, out   bool
 }
 
-func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]account, error) {
+// AfterCredentialChange 绕过旧账号的已知重置时间与重读间隔，同批所有模型共用这次读取。
+func (s *Service) AfterCredentialChange(ctx context.Context, provider string) func(string) apigen.QuotaStatus {
+	accounts, err := s.read(ctx, provider, true, true)
+	now := s.cfg.Now()
+	return func(model string) apigen.QuotaStatus {
+		if err != nil {
+			return unknown(now)
+		}
+		out, _ := judge(accounts, model, now)
+		return out
+	}
+}
+
+func (s *Service) read(ctx context.Context, provider string, refresh, force bool) ([]account, error) {
 	if s.cfg.Relay != nil {
 		// models.yml 里写了同名的供应商时，请求走的是那里的地址，不是登录的账号
 		if q, configured, err := s.cfg.Relay(ctx, provider, refresh); err != nil || configured {
@@ -154,7 +167,7 @@ func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]ac
 			return err
 		}
 		if refresh {
-			err := s.agy.do(ctx, s.cfg.Now, read)
+			err := s.agy.do(ctx, s.cfg.Now, force, read)
 			return out, err
 		}
 		err := read(false, time.Time{})
@@ -166,7 +179,7 @@ func (s *Service) read(ctx context.Context, provider string, refresh bool) ([]ac
 			return err
 		}
 		if refresh {
-			err := s.logins.do(ctx, s.cfg.Now, read)
+			err := s.logins.do(ctx, s.cfg.Now, force, read)
 			return out, err
 		}
 		err := read(false, time.Time{})

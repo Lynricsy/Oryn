@@ -624,6 +624,10 @@ func (s *Service) boxThreadsChanged() {
 
 // threadRetired 通知线程已归档或删除（M30：销毁它名下的沙箱；Config.ThreadRetired 为 nil 时无操作）。
 func (s *Service) threadRetired(id string, deleted bool) {
+	s.recoveryVersions.Delete(id)
+	if v, ok := s.recoveryWaits.Load(id); ok {
+		v.(*recoveryWait).cancel()
+	}
 	if h := s.heldAnswers.Load(); h != nil {
 		h.reconcile(id)
 	}
@@ -847,8 +851,9 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		return nil, err
 	}
 	schedules := make(map[string]*apigen.ThreadScheduleSummary, len(schedRows))
+	scheduleNow := s.now()
 	for _, r := range schedRows {
-		schedules[r.ThreadID] = &apigen.ThreadScheduleSummary{Enabled: r.Enabled, NextRunAt: r.NextRunAt}
+		schedules[r.ThreadID] = scheduleSummary(r.Enabled, r.NextRunAt, ScheduleWait(r.QuotaPending, r.QuotaResumeAt, r.QuotaReason, scheduleNow))
 	}
 	pullRows, err := rq.ListThreadPullSummaries(ctx)
 	if err != nil {
@@ -940,8 +945,8 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		}
 		api.Pulls = pulls[t.ID]
 		api.Review = reviews[t.ID]
-		if t.State != StateWorking {
-			api.Recovery = recoveries[t.ID]
+		if r := recoveries[t.ID]; r != nil && (t.State != StateWorking || r.Reason == "owner_took_over") {
+			api.Recovery = r
 		}
 		api.GithubTask = tasks[t.ID]
 		if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok {
@@ -1092,7 +1097,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		}
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.cfg.RecoveryQuota != nil {
+		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.RecoveryEnabled() {
 			if err := q.ForgetThreadRecovery(ctx, id); err != nil {
 				return err
 			}

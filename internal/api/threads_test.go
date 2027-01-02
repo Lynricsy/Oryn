@@ -109,6 +109,88 @@ func (e *threadsEnv) do(method, path string, body any) (int, []byte) {
 	return resp.StatusCode, b
 }
 
+func TestRecoverySettingsOwnerOnly(t *testing.T) {
+	e := newThreadsEnv(t)
+	require.NoError(t, e.st.Q.CreateOwner(t.Context(), db.CreateOwnerParams{DisplayName: "owner", UserHandle: []byte("a"), CreatedAt: 1}))
+	require.NoError(t, e.svc.ConfigureRecovery(t.Context(), quota.New(quota.Config{})))
+	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
+	const settings = "/api/v1/settings/quota-recovery"
+	const base = "/api/v1/threads/T-0193a1b2-0000-7000-8000-00000000a004/recovery/"
+	do := func(p auth.Principal, method, path, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), method, path, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	const enable = `{"enabled":true}`
+	const disable = `{"enabled":false}`
+	for _, p := range []auth.Principal{{Kind: auth.KindToken}, {Kind: auth.KindWeb, Recovery: true}, {Kind: auth.KindAssistant, ID: "bot"}, {Kind: auth.KindAssistant, ID: "coord"}, {Kind: auth.KindAssistant, ID: "thread"}} {
+		do(p, "GET", settings, "", 403)
+		do(p, "PUT", settings, enable, 403)
+		for _, op := range []string{"role", "retry"} {
+			do(p, "POST", base+op, "{}", 403)
+		}
+	}
+	device := auth.Principal{Kind: auth.KindDevice}
+	web := auth.Principal{Kind: auth.KindWeb}
+	require.JSONEq(t, disable, do(device, "GET", settings, "", 200))
+	do(web, "PUT", settings, "{}", 400)
+	require.JSONEq(t, enable, do(web, "PUT", settings, enable, 200))
+	require.JSONEq(t, enable, do(device, "GET", settings, "", 200))
+	do(device, "POST", base+"role", `{"id":"r","revision":1,"role":"a","provider":"p","modelId":"m"}`, 400)
+	do(device, "POST", base+"retry", `{"id":"r"}`, 400)
+	require.JSONEq(t, disable, do(device, "PUT", settings, disable, 200))
+	got, err := e.st.Reader().OwnerQuotaRecovery(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, got)
+}
+
+func TestLoginRecoveryAPI(t *testing.T) {
+	e := newThreadsEnvWith(t, threads.Config{RecoveryQuota: quota.New(quota.Config{})})
+	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
+	const id = "T-0193a1b2-0000-7000-8000-00000000a004"
+	_, err := e.st.DB.Exec(`INSERT INTO threads(id,title,state_changed_at,session_dir,created_at,updated_at) VALUES (?,'待确认',1,'t',1,1)`, id)
+	require.NoError(t, err)
+	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since) VALUES (?,'rec','m','f','lab','m','stopped','signed_out',1)`, id)
+	require.NoError(t, err)
+	req := func(p auth.Principal, body string, want int) string {
+		t.Helper()
+		method, url := "GET", "/api/v1/recovery/login?provider=lab"
+		if body != "" {
+			method, url = "POST", "/api/v1/recovery/login"
+		}
+		r := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), method, url, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, want, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	dev := auth.Principal{Kind: auth.KindDevice, ID: "dev_x"}
+	const item = `{"threadId":"` + id + `","id":"rec","revision":2}`
+	const yes = `{"provider":"lab","action":"continue","items":[` + item + `]}`
+	for _, p := range []auth.Principal{{Kind: auth.KindAssistant}, {Kind: auth.KindWeb, Recovery: true}} {
+		req(p, "", 403)
+		req(p, yes, 403)
+	}
+	require.JSONEq(t, `[]`, req(dev, "", 200))
+	e.svc.RecoveryCredentials("lab", false, true)
+	var cards []apigen.LoginRecovery
+	require.NoError(t, json.Unmarshal([]byte(req(dev, "", 200)), &cards))
+	require.Len(t, cards, 1)
+	require.Equal(t, "待确认", *cards[0].Title)
+	req(dev, `{"provider":"lab","action":"continue","items":[`+item+`,`+item+`]}`, 400)
+	req(dev, `{"provider":"lab","action":"dismiss","items":[]}`, 400)
+	const changed = `[{"threadId":"` + id + `","status":"changed","reason":"recovery_changed"}]`
+	require.JSONEq(t, changed, req(dev, `{"provider":"wrong","action":"continue","items":[`+item+`]}`, 200))
+	require.JSONEq(t, `[{"threadId":"`+id+`","status":"continued"}]`, req(dev, yes, 200))
+	require.JSONEq(t, changed, req(dev, yes, 200))
+	require.JSONEq(t, `[]`, req(dev, "", 200))
+}
+
 func TestStopThreadRecovery(t *testing.T) {
 	e := newThreadsEnvWith(t, threads.Config{RecoveryQuota: quota.New(quota.Config{})})
 	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
@@ -118,27 +200,35 @@ func TestStopThreadRecovery(t *testing.T) {
 	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at)
 		VALUES (?,'r',2,'m','failed','lab','m','resuming','quota',1,2)`, id)
 	require.NoError(t, err)
-	stop := func(p auth.Principal, body string, want int) {
+	stop := func(p auth.Principal, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), "POST", "/api/v1/threads/"+id+"/recovery/stop", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, want, w.Code, w.Body.String())
+		var e struct{ Code string }
+		if want == 409 {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &e))
+		}
+		return e.Code
 	}
 	device := auth.Principal{Kind: auth.KindDevice, ID: "dev_x"}
 	const valid = `{"id":"r","revision":2}`
 	stop(auth.Principal{Kind: auth.KindAssistant}, valid, 403)
 	stop(auth.Principal{Kind: auth.KindWeb, Recovery: true}, valid, 403)
 	stop(device, `{"id":"r"}`, 400)
-	stop(device, `{"id":"old","revision":2}`, 409)
-	stop(device, `{"id":"r","revision":1}`, 409)
+	require.Equal(t, "recovery_replaced", stop(device, `{"id":"old","revision":2}`, 409))
+	require.Equal(t, "recovery_changed", stop(device, `{"id":"r","revision":1}`, 409))
 	stop(device, valid, 204)
-	stop(device, valid, 409)
-	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at,sent_at)
-		VALUES (?,'r2',3,'m','failed','lab','m','resuming','quota',1,2,2)`, id)
+	require.Equal(t, "recovery_gone", stop(device, valid, 409))
+	history, err := e.st.Reader().GetRecoveryCard(t.Context(), id)
 	require.NoError(t, err)
-	stop(device, `{"id":"r2","revision":3}`, 409)
+	require.Equal(t, "owner_stopped", history.Reason)
+	require.Nil(t, history.DueAt)
+	_, err = e.st.DB.Exec(`UPDATE thread_recoveries SET id='r2',revision=3,phase='resuming',reason='quota',due_at=2,sent_at=2 WHERE thread_id=?`, id)
+	require.NoError(t, err)
+	require.Equal(t, "recovery_sent", stop(device, `{"id":"r2","revision":3}`, 409))
 	row, err := e.st.Reader().GetThreadRecovery(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, "r2", row.ID)

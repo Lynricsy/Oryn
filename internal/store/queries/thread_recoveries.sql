@@ -1,3 +1,18 @@
+-- name: OwnerQuotaRecovery :one
+SELECT quota_recovery FROM owner WHERE id=1;
+
+-- name: SetOwnerQuotaRecovery :execrows
+UPDATE owner SET quota_recovery=@quota_recovery WHERE id=1;
+
+-- name: HasRecoveryCards :one
+SELECT EXISTS(SELECT 1 FROM thread_recoveries);
+
+-- name: DisablePendingRecoveries :many
+UPDATE thread_recoveries SET revision=revision+1,phase='stopped',reason='disabled',
+    due_at=NULL,check_at=NULL,resume_at=NULL,wake_reason=NULL
+WHERE due_at IS NOT NULL AND sent_at IS NULL
+RETURNING thread_id;
+
 -- name: ListDueThreadRecoveries :many
 SELECT thread_id,provider FROM thread_recoveries
 WHERE due_at IS NOT NULL AND due_at <= CAST(@now AS INTEGER)
@@ -11,7 +26,33 @@ WHERE due_at IS NOT NULL AND due_at <= CAST(@now AS INTEGER)
 ORDER BY row_number() OVER (PARTITION BY provider ORDER BY since,thread_id),since,thread_id LIMIT @limit;
 
 -- name: GetThreadRecovery :one
+SELECT * FROM thread_recoveries WHERE thread_id = ? AND reason NOT IN ('owner_stopped','owner_took_over','disabled');
+
+-- name: GetRecoveryCard :one
 SELECT * FROM thread_recoveries WHERE thread_id = ?;
+
+-- name: MarkRecoveryHistory :execrows
+UPDATE thread_recoveries SET phase='stopped',reason=@reason,revision=revision+1,
+    check_at=NULL,due_at=NULL,resume_at=NULL,wake_reason=NULL,sent_at=NULL,resent_at=NULL
+WHERE thread_id=@thread_id AND reason NOT IN ('model_error','owner_took_over');
+
+-- name: BeginRecoveryAction :execrows
+UPDATE thread_recoveries SET id=@new_id,revision=revision+1,phase='waiting',reason=@reason,since=@now,
+    attempt=0,serial=FALSE,sent_at=NULL,resent_at=NULL,progress='none',wake_attempts=0,wake_reason=NULL,
+    provider=@provider,model=@model,role=@role,
+    window_ms=NULL,window_scope=NULL,window_label=NULL,resume_at=@deadline,check_at=NULL,due_at=@deadline
+WHERE thread_id=@thread_id AND id=@id AND revision=@revision;
+
+-- name: StartRecoverySelection :execrows
+UPDATE thread_recoveries SET revision=revision+1,phase='waiting',reason='model_switching',
+    due_at=@deadline,resume_at=NULL,wake_reason=NULL
+WHERE thread_id=@thread_id AND id=@id AND revision=@revision AND reason='model_waking'
+    AND due_at IS NOT NULL AND sent_at IS NULL;
+
+-- name: ResumeSelectedModel :execrows
+UPDATE thread_recoveries SET revision=revision+1,phase='waiting',reason='model_selected',
+    provider=@provider,model=@model,role=@role,due_at=@now,resume_at=@now
+WHERE thread_id=@thread_id AND id=@id AND reason='model_switching' AND due_at IS NOT NULL;
 
 -- name: ListThreadRecoveries :many
 SELECT * FROM thread_recoveries WHERE thread_id IN (SELECT value FROM json_each(CAST(@ids AS TEXT)));
@@ -24,7 +65,10 @@ ON CONFLICT(thread_id) DO UPDATE SET
     id=excluded.id, revision=1, file=excluded.file, entry_id=excluded.entry_id,
     provider=excluded.provider, model=excluded.model, role=excluded.role,
     phase=excluded.phase, reason=excluded.reason, since=excluded.since, due_at=excluded.due_at,
-    window_label=NULL,window_ms=NULL,window_scope=NULL,resume_at=NULL,check_at=NULL,
+    window_label=CASE WHEN excluded.reason='attempt_limit' THEN window_label END,
+    window_ms=CASE WHEN excluded.reason='attempt_limit' THEN window_ms END,
+    window_scope=CASE WHEN excluded.reason='attempt_limit' THEN window_scope END,
+    resume_at=CASE WHEN excluded.reason='attempt_limit' THEN resume_at END,check_at=NULL,
     attempt=excluded.attempt,sent_at=NULL,resent_at=NULL,wake_attempts=0,wake_reason=NULL,progress='none',serial=excluded.serial
 WHERE thread_recoveries.file<>excluded.file OR thread_recoveries.entry_id<>excluded.entry_id;
 
@@ -34,18 +78,63 @@ UPDATE thread_recoveries SET revision=revision+1, phase=@phase, reason=@reason,
     resume_at=@resume_at,check_at=@check_at,due_at=@due_at
 WHERE thread_id=@thread_id AND id=@id AND revision=@revision AND sent_at IS NULL AND phase<>'stopped';
 
+-- name: SignalRecoveryCredentials :many
+UPDATE thread_recoveries SET revision=revision+1,
+    reason=CASE WHEN phase='stopped' THEN 'login_ready' ELSE CAST(@reason AS TEXT) END,
+    due_at=CASE WHEN phase<>'stopped' THEN CAST(@now AS INTEGER) END,
+    check_at=CASE WHEN phase<>'stopped' THEN CAST(@now AS INTEGER) END,
+    phase=CASE WHEN phase='queued' THEN 'waiting' ELSE phase END
+WHERE provider=@provider AND sent_at IS NULL AND reason NOT IN ('model_waking','model_switching','model_selected','manual_retry','manual_continue') AND (
+    (phase IN ('waiting','queued','checking') AND due_at IS NOT NULL) OR
+    (CAST(@login AS BOOLEAN) AND phase='stopped' AND reason='signed_out'))
+    AND EXISTS (SELECT 1 FROM threads t WHERE t.id=thread_id AND t.archived_at IS NULL AND t.kind='work')
+RETURNING thread_id;
+
+-- name: ListLoginRecoveries :many
+SELECT h.thread_id,h.id,h.revision,t.title FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
+WHERE h.provider=@provider AND h.reason='login_ready' AND h.phase='stopped'
+    AND t.archived_at IS NULL AND t.kind='work'
+ORDER BY h.since,h.thread_id;
+
+-- name: ContinueLoginRecovery :execrows
+UPDATE thread_recoveries SET revision=revision+1,phase='waiting',
+    reason=CASE WHEN reason IN ('disabled','workspace_saved') THEN 'manual_continue' ELSE 'login_continue' END,
+    since=@now,due_at=@now,check_at=@now,resume_at=CASE WHEN reason IN ('disabled','workspace_saved') THEN @now END,
+    attempt=0,serial=FALSE,wake_attempts=0,wake_reason=NULL,progress='none'
+WHERE provider=@provider AND thread_recoveries.id=@id AND thread_id=@thread_id AND revision=@revision AND sent_at IS NULL
+  AND phase='stopped' AND reason IN ('login_ready','login_dismissed','disabled','workspace_saved')
+  AND EXISTS (SELECT 1 FROM threads t WHERE t.id=thread_id AND t.archived_at IS NULL AND t.kind='work');
+
+-- name: DismissLoginRecovery :execrows
+UPDATE thread_recoveries SET revision=revision+1,reason='login_dismissed'
+WHERE provider=@provider AND thread_recoveries.id=@id AND thread_id=@thread_id AND revision=@revision
+  AND phase='stopped' AND reason='login_ready'
+  AND EXISTS (SELECT 1 FROM threads t WHERE t.id=thread_id AND t.archived_at IS NULL AND t.kind='work');
+
 -- name: ForgetThreadRecovery :exec
 DELETE FROM thread_recoveries WHERE thread_id=?;
 
 -- name: StopWaitingRecovery :execrows
-DELETE FROM thread_recoveries
+UPDATE thread_recoveries SET phase='stopped',reason='owner_stopped',revision=revision+1,
+    due_at=NULL,check_at=NULL,resume_at=NULL,wake_reason=NULL
 WHERE thread_id=@thread_id AND id=@id AND revision=@revision AND due_at IS NOT NULL AND sent_at IS NULL;
 
 -- name: CancelOrbRecoveries :exec
 DELETE FROM thread_recoveries WHERE thread_id IN (SELECT id FROM threads WHERE orb_id=@orb_id) AND due_at IS NOT NULL;
 
--- name: DiscardDisabledRecoveries :exec
-DELETE FROM thread_recoveries;
+-- name: ResumeUnsentClaims :exec
+UPDATE thread_recoveries SET due_at=@now,revision=revision+1,
+    reason=CASE WHEN reason='model_switching' THEN 'model_waking' ELSE reason END,
+    resume_at=CASE WHEN reason='model_switching' THEN @now ELSE resume_at END
+WHERE due_at IS NOT NULL AND sent_at IS NULL AND (phase='resuming' OR reason='model_switching');
+
+-- name: RecoveryMove :one
+SELECT o.* FROM swap_op_threads st JOIN swap_ops o ON o.id=st.op_id
+WHERE st.thread_id=@thread_id AND o.stage='done' AND o.finished_at>=CAST(@since AS INTEGER)
+ORDER BY o.finished_at DESC, o.id DESC LIMIT 1;
+
+-- name: HasDueRecoveries :one
+SELECT EXISTS(SELECT 1 FROM thread_recoveries WHERE due_at IS NOT NULL);
 
 -- name: StopThreadRecovery :execrows
 UPDATE thread_recoveries SET phase='stopped',reason=@reason,due_at=NULL,check_at=NULL,revision=revision+1

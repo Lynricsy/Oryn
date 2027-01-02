@@ -327,6 +327,14 @@ export function foldTurns(
 		const live = start === liveStart;
 		const last = agent[agent.length - 1] as number;
 		const tail = rows[last];
+		// 只有完整结束的回合才自己折：出错、被停下、在等额度的都摊着，主人要看得到停在哪一步
+		if (
+			!live &&
+			tail?.kind === "message" &&
+			(tail.message.stopReason === "error" ||
+				tail.message.stopReason === "aborted")
+		)
+			return;
 		const answered = !live && tail?.kind === "message" && hasText(tail.message);
 		// 进行中：只收最近一段答复及它之前的；已结束：最后一条带正文的助手消息是答复。答复只收附带的工具卡
 		const settled = agent.findLastIndex((i) => {

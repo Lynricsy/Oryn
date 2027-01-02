@@ -273,6 +273,7 @@ func (a *agentConn) close() {
 type pendingCmd struct {
 	cmdType                 string
 	checkRecovery, tookOver bool
+	credentialProvider      string
 	// aside 为真表示这次写给 Core 的是旁问（asides.go）。
 	aside bool
 	// taggedSha 是带标签的投递写出时正文的摘要（见 markTaggedLocked）。
@@ -1589,7 +1590,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	switch env.Type {
 	case "agent_start":
 		t.settled, t.resettle, t.began = false, false, true
-		if s.cfg.RecoveryQuota != nil && t.kind == KindWork {
+		if s.RecoveryEnabled() && t.kind == KindWork {
 			if err := s.st.Q.MarkRecoveryActivity(ctx, t.id); err != nil {
 				slog.Warn("记录额度接续活动失败", "thread", t.id, "err", err)
 			}
@@ -1815,6 +1816,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	}
 	local := false
 	switch p.cmdType {
+	case "set_session_oauth_account":
+		var result struct{ Changed bool }
+		if r.Success && p.credentialProvider != "" && json.Unmarshal(r.Data, &result) == nil && result.Changed {
+			s.RecoveryCredentials(p.credentialProvider, false, false)
+		}
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
 		// ask 的应答（reopenAsk，叶子没动）时，缺省即是明确的空分支
@@ -2601,7 +2607,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 人和助手发起的停止只停带来的那个回合（同样先于认领）；控制面自己的中止不带标识
 	var stop *stopBind
-	recoverable := s.cfg.RecoveryQuota != nil && t.kind == KindWork
+	recoverable := s.RecoveryEnabled() && t.kind == KindWork
 	checkRecovery := recoverable && !bound && replacesRecovery(cmdType)
 	if recoverable && messageCommands[cmdType] {
 		var m struct{ Message *string }
@@ -2760,6 +2766,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		s.abortReclaim(ctx, s.threadOrb(t))
 	}
 	t.mu.Lock()
+	if s.RecoveryEnabled() && origin == originUser && cmdType == "set_session_oauth_account" {
+		if model := parseModel(t.model); model != nil {
+			p.credentialProvider = model.Provider
+		}
+	}
 	var hold bool
 	var restore string
 	if t.orbID == "" {
@@ -3248,6 +3259,10 @@ func (s *Service) deliverAttachments(ctx context.Context, t *thread, ids []strin
 // waitAgentReady 等到线程的 agent 可接收命令且 orb 为 ready（在途投递使线程不静止，此后 orb 不会被冻结）。
 // agent 就绪 / 退出时经 readyWaiters 提前醒来；orb 状态变化（解冻）靠周期复查。
 func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Duration) error {
+	return s.waitReady(ctx, t, timeout, false)
+}
+
+func (s *Service) waitReady(ctx context.Context, t *thread, timeout time.Duration, restore bool) error {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	tick := time.NewTicker(200 * time.Millisecond)
@@ -3271,6 +3286,8 @@ func (s *Service) waitAgentReady(ctx context.Context, t *thread, timeout time.Du
 		t.mu.Lock()
 		st := s.orbState(t.orbID)
 		switch {
+		case restore && t.orbID == "" && t.restoring:
+			// 还原成功后会改绑并启动 agent，失败时 restoring 会撤销。
 		case t.orbID == "":
 			t.mu.Unlock()
 			return s.noOrbErr(ctx, t.id)

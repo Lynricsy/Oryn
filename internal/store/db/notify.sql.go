@@ -313,6 +313,37 @@ func (q *Queries) GetPushSubscriptionByEndpoint(ctx context.Context, endpoint st
 	return i, err
 }
 
+const getRecoveryNoticeAlias = `-- name: GetRecoveryNoticeAlias :one
+SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id FROM notifications WHERE created_at>=CAST(?1 AS INTEGER) AND kind='error' AND request IS NOT NULL
+  AND json_extract(request,'$.groupID')=CAST(?2 AS TEXT)
+ORDER BY created_at,id LIMIT 1
+`
+
+type GetRecoveryNoticeAliasParams struct {
+	Earliest int64  `json:"earliest"`
+	GroupID  string `json:"groupId"`
+}
+
+func (q *Queries) GetRecoveryNoticeAlias(ctx context.Context, arg GetRecoveryNoticeAliasParams) (Notification, error) {
+	row := q.db.QueryRowContext(ctx, getRecoveryNoticeAlias, arg.Earliest, arg.GroupID)
+	var i Notification
+	err := row.Scan(
+		&i.ID,
+		&i.ThreadID,
+		&i.Kind,
+		&i.Title,
+		&i.Body,
+		&i.Link,
+		&i.RequestID,
+		&i.Request,
+		&i.CreatedAt,
+		&i.ReadAt,
+		&i.ResolvedAt,
+		&i.BotID,
+	)
+	return i, err
+}
+
 const insertNotification = `-- name: InsertNotification :execrows
 INSERT INTO notifications (id, thread_id, kind, title, body, link, request_id, request, bot_id, created_at, read_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
@@ -800,6 +831,65 @@ func (q *Queries) ListQuestionNotifications(ctx context.Context, arg ListQuestio
 	return items, nil
 }
 
+const listRecoveryNoticeTasks = `-- name: ListRecoveryNoticeTasks :many
+SELECT h.thread_id, t.title, h.since FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
+WHERE h.phase=?1 AND h.reason=?2 AND h.provider=?3
+  AND coalesce(h.window_ms,0)=CAST(?4 AS INTEGER) AND coalesce(h.window_scope,'')=CAST(?5 AS TEXT)
+  AND h.resume_at IS ?6
+  AND (h.resume_at IS NOT NULL OR (h.since>=CAST(?7 AS INTEGER) AND h.since<CAST(?8 AS INTEGER)))
+  AND t.muted=0 AND t.hidden=0 AND t.archived_at IS NULL AND t.state IN ('idle','error')
+ORDER BY h.since,h.thread_id
+`
+
+type ListRecoveryNoticeTasksParams struct {
+	Phase    string `json:"phase"`
+	Reason   string `json:"reason"`
+	Provider string `json:"provider"`
+	WindowMs int64  `json:"windowMs"`
+	Scope    string `json:"scope"`
+	ResumeAt *int64 `json:"resumeAt"`
+	Start    int64  `json:"start"`
+	EndTime  int64  `json:"endTime"`
+}
+
+type ListRecoveryNoticeTasksRow struct {
+	ThreadID string `json:"threadId"`
+	Title    string `json:"title"`
+	Since    int64  `json:"since"`
+}
+
+func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryNoticeTasksParams) ([]ListRecoveryNoticeTasksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecoveryNoticeTasks,
+		arg.Phase,
+		arg.Reason,
+		arg.Provider,
+		arg.WindowMs,
+		arg.Scope,
+		arg.ResumeAt,
+		arg.Start,
+		arg.EndTime,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecoveryNoticeTasksRow{}
+	for rows.Next() {
+		var i ListRecoveryNoticeTasksRow
+		if err := rows.Scan(&i.ThreadID, &i.Title, &i.Since); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnreadNotificationThreads = `-- name: ListUnreadNotificationThreads :many
 SELECT DISTINCT CAST(thread_id AS TEXT) AS thread_id FROM notifications
 WHERE read_at IS NULL AND thread_id IS NOT NULL
@@ -1028,6 +1118,43 @@ func (q *Queries) UpdateNotificationChannel(ctx context.Context, arg UpdateNotif
 		arg.ID,
 	)
 	return err
+}
+
+const updateRecoveryNotice = `-- name: UpdateRecoveryNotice :one
+UPDATE notifications SET title=?1,body=?2,request=?3
+WHERE id=?4 AND kind='error' AND request IS NOT NULL RETURNING id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id
+`
+
+type UpdateRecoveryNoticeParams struct {
+	Title   string  `json:"title"`
+	Body    string  `json:"body"`
+	Request *string `json:"request"`
+	ID      string  `json:"id"`
+}
+
+func (q *Queries) UpdateRecoveryNotice(ctx context.Context, arg UpdateRecoveryNoticeParams) (Notification, error) {
+	row := q.db.QueryRowContext(ctx, updateRecoveryNotice,
+		arg.Title,
+		arg.Body,
+		arg.Request,
+		arg.ID,
+	)
+	var i Notification
+	err := row.Scan(
+		&i.ID,
+		&i.ThreadID,
+		&i.Kind,
+		&i.Title,
+		&i.Body,
+		&i.Link,
+		&i.RequestID,
+		&i.Request,
+		&i.CreatedAt,
+		&i.ReadAt,
+		&i.ResolvedAt,
+		&i.BotID,
+	)
+	return i, err
 }
 
 const upsertPushSubscription = `-- name: UpsertPushSubscription :one

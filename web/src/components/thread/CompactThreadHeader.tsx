@@ -32,6 +32,8 @@ import { boxThreadLabel } from "../boxes/box-model";
 import { useSessionCost } from "../composer/ComposerMeta";
 import { openPull, prIcon, prRepoLabel, prStatusText } from "../github/PrChip";
 import { PullDetailDialog } from "../github/PullDetailDialog";
+import { useHeaderRecovery } from "../recovery/HeaderRecovery";
+import { recoveryIcon } from "../recovery/RecoveryTag";
 import { ProjectBadge, StatusDot, TitleGlyph } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { OrbBead, orbVisual } from "../ui/OrbBead";
@@ -284,6 +286,7 @@ export function CompactThreadHeader({
 		pick(["delete"]),
 	];
 
+	const held = useHeaderRecovery(threadId);
 	// 状态行：线程的状态再多也只挤在胶囊第二行，按 Space / 项目 / 运行环境 / 定时 / 公开 的顺序
 	const meta: ReactNode[] = [];
 	if (space)
@@ -300,7 +303,24 @@ export function CompactThreadHeader({
 				<span className="truncate">{project.name}</span>
 			</span>,
 		);
-	if (orb && env)
+	// 在等额度、停下时写这个，让掉环境那一段：窄的地方只放得下一样
+	if (held) {
+		const { name, weight } = recoveryIcon(held);
+		meta.push(
+			<span
+				key="recovery"
+				data-testid="title-recovery"
+				data-g={held.own ? "own" : held.group}
+				className="rc-ink inline-flex shrink-0 items-center gap-1"
+			>
+				<Icon name={name} weight={weight} size={11} className="shrink-0" />
+				<b className="font-semibold">{held.tag}</b>
+				{held.short && (
+					<span className="text-muted tabular-nums">{held.short}</span>
+				)}
+			</span>,
+		);
+	} else if (orb && env)
 		meta.push(
 			<span
 				key="env"
@@ -350,7 +370,18 @@ export function CompactThreadHeader({
 		const nativeMeta: NativeSeg[] = [];
 		if (space) nativeMeta.push(badgeSeg(space, spaceMask, dark));
 		if (project) nativeMeta.push(badgeSeg(project, projectMask, dark));
-		if (orb && env)
+		if (held)
+			nativeMeta.push({
+				text: held.short ? `${held.tag} ${held.short}` : held.tag,
+				icon: {
+					symbol: held.ready
+						? "checkmark"
+						: held.group === "stop"
+							? "pause.fill"
+							: "hourglass",
+				},
+			});
+		else if (orb && env)
 			nativeMeta.push(
 				boxText
 					? { text: boxText, icon: { symbol: "externaldrive" } }

@@ -139,16 +139,20 @@ describe("foldTurns", () => {
 		expect(foldTurns(rows, startsOf(rows))).toEqual([]);
 	});
 
-	it("没有正文结尾的回合（中止）整轮收起，末行留着承载中止提示与脚注", () => {
-		const rows = [
-			user(1),
-			agent(2, [call("a")]),
-			agent(3, [call("b")], { stopReason: "aborted" }),
-		];
-		const [fold] = foldTurns(rows, startsOf(rows));
-		expect(fold?.hidden).toEqual([]);
-		expect([...(fold?.trimmed.keys() ?? [])]).toEqual([1, 2]);
-		expect(fold?.trimmed.get(2)?.content).toEqual([]);
+	it("没有完整结束的回合不自动折：被停下、出错，带着正文断开的也一样", () => {
+		const text = (t: string) => [{ type: "text", text: t }];
+		const end = (content: unknown[], stopReason: string) => {
+			const rows = [
+				user(1),
+				agent(2, [call("a")]),
+				agent(3, content, { stopReason }),
+			];
+			return foldTurns(rows, startsOf(rows));
+		};
+		expect(end([call("b")], "aborted")).toEqual([]);
+		expect(end([], "error")).toEqual([]);
+		expect(end(text("写到一半"), "error")).toEqual([]);
+		expect(end(text("写完了"), "stop")).toHaveLength(1);
 	});
 
 	it("进行中、还没说完一段答复的回合没有折叠行：几批、其间的通知都摊着", () => {

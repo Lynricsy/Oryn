@@ -77,6 +77,7 @@ import {
 	threadOrbNow,
 } from "../../lib/orb-swap";
 import { composeQuoted } from "../../lib/quote";
+import { stillWaiting, turnHeld } from "../../lib/recovery";
 import { reviewActive } from "../../lib/review";
 import { rememberSentTokens } from "../../lib/sent-token-labels";
 import {
@@ -255,6 +256,8 @@ function coordinatorPlainText(
 
 /** 一行时发送与停止在同一处：发出后这么久内的点按不当作停止 */
 const SENT_GUARD_MS = 600;
+/** 在等额度、停下时不在输入框上方推荐的「接着做」 */
+const RESUME_WORDS = ["继续", "接着做", "continue"];
 
 /** memo：线程页因页头、面板、侧栏开合重渲染时输入区不跟着重算（props 是原始值，`space` 是查询缓存里的同一个对象）。 */
 export const Composer = memo(function Composer({
@@ -520,6 +523,9 @@ export const Composer = memo(function Composer({
 	});
 	const ghost = predicted.ghost;
 	/** 空输入框上方的小条：跟 Core 候选与当前灰字去重。 */
+	const recovery = useIndex((s) => s.threads[threadId]?.recovery);
+	// 额度没恢复时「继续」点了也是白撞一次
+	const held = turnHeld(recovery);
 	const strip =
 		text === "" && !disabled && !inFlight
 			? stripItems({
@@ -528,6 +534,7 @@ export const Composer = memo(function Composer({
 					exclude: [
 						...coreChoices(prediction),
 						...(ghost ? [ghost.choice] : []),
+						...(held ? RESUME_WORDS : []),
 					],
 				})
 			: [];
@@ -1807,6 +1814,8 @@ export const Composer = memo(function Composer({
 	);
 	const drafted = text.trim() !== "" || carried > 0;
 	const stopOnly = line && !drafted && (stoppable || canReturn);
+	/** 还在等额度：发出去就不再等了，写在键上 */
+	const dropsWait = drafted && stillWaiting(recovery);
 	/** 停止刚换到发送的位置：连点的第二下不算停止 */
 	const justSent = () =>
 		stopOnly && performance.now() - sentAt.current < SENT_GUARD_MS;
@@ -1835,8 +1844,9 @@ export const Composer = memo(function Composer({
 			)}
 			{!stopOnly && (
 				<SendKey
-					label={sendLabel}
+					label={dropsWait ? t("recovery.send") : sendLabel}
 					title={sendTitle}
+					text={dropsWait ? t("recovery.send") : undefined}
 					disabled={!canSend}
 					waiting={waiting}
 					onClick={() => {

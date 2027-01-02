@@ -85,9 +85,10 @@ func TestHeldOwnerTakesOverBeforeAck(t *testing.T) {
 	writeLine(t, sc.st, string(agentlink.EncodeAck(n)))
 	require.NoError(t, <-cmd)
 	require.Equal(t, "B", messageOf(t, sc.nextOwnerFrame()))
-	var count int
-	require.NoError(t, sc.fixture.st.DB.QueryRow(`SELECT count(*) FROM thread_recoveries WHERE thread_id=?`, sc.th.id).Scan(&count))
-	require.Zero(t, count)
+	card, err := sc.fixture.st.Reader().GetRecoveryCard(sc.ctx, sc.th.id)
+	require.NoError(t, err)
+	require.Equal(t, "owner_took_over", card.Reason)
+	require.Nil(t, card.DueAt)
 }
 
 func TestHeldStopBypassesMissingAck(t *testing.T) {

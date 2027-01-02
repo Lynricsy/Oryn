@@ -537,6 +537,8 @@ func TestRecoveryRetryRetreatAndLimits(t *testing.T) {
 			require.EqualValues(t, tc.wantAttempt, row.Attempt)
 			if tc.reason == "attempt_limit" {
 				require.Equal(t, "attempt_limit", l.load(other).Reason)
+				require.NotNil(t, row.ResumeAt)
+				require.Equal(t, l.load(other).ResumeAt, row.ResumeAt, "最后一条和被它停下的同组只能产生一条提醒")
 				require.Nil(t, l.load(other).DueAt)
 			}
 			if tc.wantAttempt > 0 {

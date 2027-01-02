@@ -40,6 +40,23 @@ func New(dir, ompPath string, apply func()) *Service {
 	return s
 }
 
+// OnCredentials 在接收请求前安装；浏览器回调和设备码授权都以 Core 的最终应答为准。
+func (s *Service) OnCredentials(fn func(provider string, key, login bool)) {
+	s.login.credentials = fn
+}
+
+// AccountProvider 把登录方式还原为额度与模型共用的供应商标识。
+func AccountProvider(provider string) string {
+	switch provider {
+	case "openai-codex-device":
+		return "openai-codex"
+	case "anthropic-long-lived":
+		return "anthropic"
+	default:
+		return provider
+	}
+}
+
 // Restore 在首次渲染模型配置前恢复登录状态。未使用过登录的实例无需启动子进程。
 func (s *Service) Restore() {
 	if s.host.exists() {

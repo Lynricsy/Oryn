@@ -1836,6 +1836,68 @@ export interface paths {
         patch: operations["updateThread"];
         trace?: never;
     };
+    "/api/v1/recovery/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 登录成功后，列出本供应商尚未确认是否继续的工作线程 */
+        get: operations["listLoginRecoveries"];
+        put?: never;
+        /**
+         * 继续所选工作线程或不再提示这一批；单条操作也使用本接口
+         * @description 仅主人可用。全部继续也须提交眼前这批线程及版本。逐条在写入时核对，已换代或被接手的只返回 changed。
+         */
+        post: operations["decideLoginRecoveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/recovery/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 仅从这张卡换角色或模型，确认成功后立即安排这一轮
+         * @description 旧卡返回 409，角色不可用为 model_unavailable，未收到确认是 model_switch_failed。不会沿用原定时。后续启动失败看卡片状态。
+         */
+        post: operations["selectRecoveryRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/recovery/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主人按眼前这一代手动重试，可能重放工具，须先确认 */
+        post: operations["retryThreadRecovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/recovery/stop": {
         parameters: {
             query?: never;
@@ -1849,7 +1911,7 @@ export interface paths {
         put?: never;
         /**
          * 停止这一次额度等待，不唤醒环境或中断已经发出的回合
-         * @description 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+         * @description 仅主人的网页会话和设备。409 区分 recovery_changed（版本变更）、recovery_replaced（换代）、recovery_sent（已发出）、recovery_gone（不再等待）。不会停止新一轮。
          */
         post: operations["stopThreadRecovery"];
         delete?: never;
@@ -5591,6 +5653,24 @@ export interface paths {
          * @description 尚未初始化所有者 → 409。下一条完成通知起生效。
          */
         put: operations["putNotificationSummarySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/quota-recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 额度恢复后是否自动接着做（全局，默认关） */
+        get: operations["getQuotaRecoverySettings"];
+        /** 仅主人可改。关掉会停下未发出的等待，再开不自动恢复旧任务 */
+        put: operations["putQuotaRecoverySettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -15433,6 +15513,10 @@ export interface components {
         AiDataConsentUpdate: {
             recipientIds: string[];
         };
+        QuotaRecoverySettings: {
+            /** @default false */
+            enabled: boolean;
+        };
         AgentAutoResumeSettings: {
             /**
              * @description issue #9：回合中途 agent 进程崩溃、orbd 自动重启后，是否接着把被打断的一轮跑完（每轮至多一次；缺省开启）。
@@ -19846,6 +19930,36 @@ export interface components {
             /** @description 嵌套派发时派出它的子 agent 的 id；根上省略 */
             parentSubagentId?: string;
         };
+        LoginRecovery: {
+            threadId: string;
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            /** @description 仅列表返回，操作时不需要 */
+            title?: string;
+        };
+        LoginRecoveryResult: {
+            threadId: string;
+            /** @enum {string} */
+            status: "continued" | "dismissed" | "changed" | "failed";
+            /** @description changed 为 recovery_changed；failed 为 storage_error。不含错误原文。 */
+            reason?: string;
+        };
+        LoginRecoveryDecision: {
+            provider: string;
+            /** @enum {string} */
+            action: "continue" | "dismiss";
+            items: components["schemas"]["LoginRecovery"][];
+        };
+        /** @description role 与 provider + modelId 二选一 */
+        RecoveryRoleRequest: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            role?: string;
+            provider?: string;
+            modelId?: string;
+        };
         StopThreadRecoveryRequest: {
             /** @description 当前 Thread.recovery.id */
             id: string;
@@ -19861,6 +19975,8 @@ export interface components {
          */
         ThreadRecovery: {
             id: string;
+            /** @description 原失败消息在主会话里的条目标识 */
+            entryId: string;
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
@@ -19886,7 +20002,7 @@ export interface components {
             wakeAttempts: number;
             wakeReason?: string;
             /** @description 主人可选的操作，未识别的值忽略 */
-            actions: ("stop_waiting" | "change_role" | "login" | "settings" | "retry" | "wait")[];
+            actions: ("stop_waiting" | "change_role" | "login" | "settings" | "retry" | "wait" | "continue" | "view_budget" | "view_environment" | "view_previous")[];
         };
         /**
          * @description `state=error` 的原因（均可 `POST threads/{id}/wake` 重试）：
@@ -20954,9 +21070,16 @@ export interface components {
          * @enum {string}
          */
         ThreadKind: "work" | "space" | "assistant";
+        /** @description 一次性定时已到期但在等额度；内部检查时间不是预计运行时间。 */
+        ScheduleQuotaWait: {
+            /** @description quota 等额度，credential_unknown 更换凭据后还没读到额度 */
+            reason: string;
+            resumeAt?: components["schemas"]["TimestampMs"];
+        };
         /** @description 线程内定时（`mode = thread`）的摘要；完整定义见 `GET threads/{id}/schedule` */
         ThreadScheduleSummary: {
             enabled: boolean;
+            quotaWait?: components["schemas"]["ScheduleQuotaWait"];
             nextRunAt?: components["schemas"]["TimestampMs"];
         };
         /** @description 该线程由「新建线程」定时的第 `run` 次运行创建 */
@@ -21352,6 +21475,7 @@ export interface components {
             /** @description 入站 Webhook；省略 = 没有 */
             webhook?: components["schemas"]["ScheduleWebhook"];
             pausedReason?: components["schemas"]["SchedulePausedReason"];
+            quotaWait?: components["schemas"]["ScheduleQuotaWait"];
             /** @description 省略 = 不会再触发（暂停或已结束） */
             nextRunAt?: components["schemas"]["TimestampMs"];
             lastRunAt?: components["schemas"]["TimestampMs"];
@@ -23044,7 +23168,26 @@ export interface components {
             /** @description 最近一次失败原因（≤500 字符） */
             error?: string;
         };
+        RecoveryNoticeTask: {
+            threadId: string;
+            title: string;
+        };
+        /** @description 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。 */
+        RecoveryNotice: {
+            /** @description 发生错误时的供应商标识，不是账号或密钥 */
+            provider: string;
+            /** @description 用于通知的供应商显示名 */
+            providerName: string;
+            tasks: components["schemas"]["RecoveryNoticeTask"][];
+            phase: string;
+            reason: string;
+            count: number;
+            resumeAt?: components["schemas"]["TimestampMs"];
+        };
         Notification: {
+            recovery?: components["schemas"]["RecoveryNotice"];
+            /** @description 仅用于已有通知的 WS 静默更新。替换内容，不响铃、不新弹提示、不增加未读。 */
+            silentUpdate?: boolean;
             id: components["schemas"]["NotificationId"];
             kind: components["schemas"]["NotificationKind"];
             /** @description 所属线程；系统通知（`budget`，以及定时无法建出线程 / 被自动暂停的 `error`）没有线程，省略 */
@@ -29669,6 +29812,104 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listLoginRecoveries: {
+        parameters: {
+            query: {
+                provider: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 仅主人可见。按停下时间排序，不包含凭据。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginRecovery"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideLoginRecoveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRecoveryDecision"];
+            };
+        };
+        responses: {
+            /** @description 与请求同序，每条独立受理。continued 代表已安排检查和接着做，不保证已送到模型。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginRecoveryResult"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    selectRecoveryRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理。环境未就绪时先叫醒或还原，随后切换角色，进展看线程卡。 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    retryThreadRecovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopThreadRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理手动重试 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     stopThreadRecovery: {
         parameters: {
             query?: never;
@@ -34833,6 +35074,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationSummarySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getQuotaRecoverySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前开关 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaRecoverySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putQuotaRecoverySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotaRecoverySettings"];
+            };
+        };
+        responses: {
+            /** @description 保存后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaRecoverySettings"];
                 };
             };
             default: components["responses"]["Error"];
