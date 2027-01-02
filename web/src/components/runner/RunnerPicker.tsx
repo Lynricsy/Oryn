@@ -106,7 +106,7 @@ function ModeToggle({
 						type="button"
 						aria-pressed={on}
 						onClick={() => onMode(m)}
-						className={`inline-flex h-6 items-center rounded-xs px-1.5 text-2xs transition-colors duration-150 ${on ? "bg-panel font-medium text-fg shadow-xs" : "text-muted hover:text-fg"}`}
+						className={`inline-flex h-6 items-center rounded-xs px-1.5 text-2xs transition-colors duration-150 ${on ? "bg-[var(--segment-on)] font-medium text-fg shadow-xs" : "text-muted hover:text-fg"}`}
 					>
 						{t(m === "current" ? "runner.modeCurrent" : "runner.modeWorktree")}
 					</button>

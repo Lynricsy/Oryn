@@ -15,6 +15,7 @@ import {
 	type Virtualizer,
 } from "@tanstack/react-virtual";
 import {
+	type CSSProperties,
 	memo,
 	type ReactNode,
 	type RefObject,
@@ -30,7 +31,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { api, type Schemas, unwrap } from "../../api/client";
 import { useMainSpeech } from "../../api/main-messages-queries";
-import { asyncFrameOf } from "../../lib/async-jobs";
 import {
 	resolveAskThread,
 	useContextTarget,
@@ -63,8 +63,9 @@ import { patchComposerDraft } from "../../state/composer-drafts";
 import type { JsonRecord } from "../../state/message-builder";
 import { getThreadStore, useIndex, useThread } from "../../state/stores";
 import { activeBranch, type TranscriptItem } from "../../state/transcript";
-import { toolFacts } from "../../tool-render/facts";
-import { askAnswered } from "../../tool-render/util";
+import { RecoveredContext } from "../../tool-render/step-context";
+import { recoveredIn } from "../../tool-render/steps/info";
+import { askAnswered, isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import type { RewindTranscriptState } from "../thread/RewindMode";
 import { setComposerText } from "../thread/rewind";
@@ -76,13 +77,6 @@ import { Spinner } from "../ui/primitives";
 import { CornerLevel } from "../ui/ThinkingDial";
 import { AdvisorFollowUp } from "./AdvisorFollowUp";
 import { AsideCard } from "./AsideCard";
-import {
-	ActiveToolCallsContext,
-	activeToolCallIds,
-	NO_ACTIVE_TOOL_CALLS,
-	peekActiveToolCalls,
-	trackActiveToolCalls,
-} from "./active-tools";
 import {
 	BotBubble,
 	CardMessage,
@@ -107,14 +101,7 @@ import {
 	useTranscriptContext,
 } from "./context";
 import { ArrivalLog, EnterArmedContext, INTRO_MS } from "./entrance";
-import { FoldGapLine, FoldSegmentLine, FoldShutLine } from "./FoldSegmentLine";
-import {
-	type FoldSegment,
-	LIVE_SEGMENTS,
-	type SegmentLine,
-	SHORT_STEPS,
-	segmentLines,
-} from "./fold-segments";
+import { FoldShutLine } from "./FoldShutLine";
 import { NO_FACES, speakerName, useThreadIdentities } from "./identities";
 import { LiveCard, LiveLatestContext } from "./LiveCard";
 import {
@@ -147,19 +134,18 @@ import { QuoteBar, QuoteChip, useQuoteSelection } from "./quote-selection";
 import { type ModelRetry, type RetryView, retryErrors } from "./retry-errors";
 import { cancelPendingReveal, findRevealHit, registerRevealer } from "./reveal";
 import { transcriptSelection } from "./selection-context";
+import { createStepMerge } from "./steps-view";
 import { TouchRail } from "./TouchRail";
 import { TurnFoldLine } from "./TurnFoldLine";
 import { type RailHandle, scrollbarWidth, TurnRail } from "./TurnRail";
 import { TokenEnvContext, useTokenEnv } from "./token-env";
 import {
 	customOf,
-	type FoldCall,
 	foldTurns,
 	isAgentRow,
 	isTurnBreak,
 	type LatestTurn,
 	latestTurnOf,
-	liveTailKey,
 	type TurnFold,
 } from "./turn-fold";
 import {
@@ -364,6 +350,9 @@ const NO_TAILS: ReadonlyMap<number, TurnTail> = new Map();
 
 const MERGED_ERROR: JsonRecord = { role: "assistant", content: [] };
 
+const NOT_MERGED: ReadonlyMap<number, number> = new Map();
+/** 一轮做了这么多步以上，点开后在答复上面再放一个「收起」 */
+const SHUT_FROM = 12;
 const EMPTY_LIVE_TOOLS: Record<
 	string,
 	import("../../state/thread-reducer").LiveTool
@@ -665,12 +654,6 @@ function rowEdges(item: BubbleRow, hasFooter: boolean): [Edge, Edge] {
 	return ["turn", "turn"];
 }
 
-/** 段落行（或「中间还有 N 段」）和它所在的回合。 */
-interface FoldLineAt {
-	fold: TurnFold;
-	line: SegmentLine<FoldCall>;
-}
-
 function toggled(set: ReadonlySet<string>, key: string): ReadonlySet<string> {
 	const next = new Set(set);
 	if (!next.delete(key)) next.add(key);
@@ -685,35 +668,6 @@ function emptied(row: BubbleRow | undefined): boolean {
 		Array.isArray(row.message.content) &&
 		row.message.content.length === 0
 	);
-}
-
-/** 一段从什么时候开始：它第一条消息的时间。 */
-function startOf(
-	rows: readonly BubbleRow[],
-	segment: FoldSegment<FoldCall>,
-): number | undefined {
-	for (const i of segment.rows) {
-		const row = rows[i];
-		const at = row?.kind === "message" ? row.message.timestamp : undefined;
-		if (typeof at === "number") return at;
-	}
-	return undefined;
-}
-
-/** 段落行一行挨一行；前面是展开的内容时才隔开。回合首行的上边距是整个回合的，不动。 */
-function lineGaps(
-	gaps: number[],
-	lines: ReadonlyMap<number, FoldLineAt>,
-	hidden: ReadonlySet<number>,
-	starts: ReadonlyMap<number, TurnFold>,
-): number[] {
-	for (const i of lines.keys()) {
-		if (starts.has(i)) continue;
-		let above = i - 1;
-		while (above >= 0 && hidden.has(above) && !lines.has(above)) above--;
-		gaps[i] = hidden.has(above) || starts.has(above) ? 0 : GAP_PROC;
-	}
-	return gaps;
 }
 
 /**
@@ -1195,39 +1149,9 @@ export const Transcript = memo(function Transcript({
 	const liveStart = working ? turns.openStart : undefined;
 	const [atBottom, setAtBottom] = useState(true);
 	const stick = useRef(!startAtTop);
-	// 按住正在看的内容：主人往上翻着看时为假。回到底部恢复跟随时 `atBottom` 会变，随那次渲染放开；
-	// 从顶部看的快照本来就不跟随，不按住
-	const pinned = stick.current || startAtTop;
-	// 当前一批工具调用默认展开：模型开始下一批调用或回合结束（不再 working）时收起，收起过的不再自动展开（见 active-tools.ts）。
-	// Rewind 模式下的行是预览（搜索过滤、不折叠主线、兄弟分支），只读不记账；线程不再 working 与预览无关，照常全部收起
-	const trackedTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
-	const shownTools = useRef<ReadonlySet<string>>(NO_ACTIVE_TOOL_CALLS);
-	const [retiredTools] = useState(() => new Set<string>());
 	const rewinding = rewind !== undefined;
-	const activeTools = useMemo(() => {
-		const candidate = working ? activeToolCallIds(rows) : NO_ACTIVE_TOOL_CALLS;
-		if (rewinding && working) {
-			shownTools.current = peekActiveToolCalls(
-				shownTools.current,
-				candidate,
-				retiredTools,
-			);
-			return shownTools.current;
-		}
-		const next = trackActiveToolCalls(
-			trackedTools.current,
-			// 主人往上翻着看时不收正在读的卡：新的一批照常展开，旧的等回到底部或回合结束再收
-			working && !pinned
-				? new Set([...trackedTools.current, ...candidate])
-				: candidate,
-			retiredTools,
-		);
-		trackedTools.current = next;
-		shownTools.current = next;
-		return next;
-	}, [working, pinned, rows, rewinding, retiredTools]);
 	// 整轮折叠（T01）：过程收成回合头下的一行，点开看全部；主线气泡与 Rewind 预览不折。
-	// 停下等主人确认（awaiting_input）的回合仍在进行：只收最近几步之前的，折叠行带「等你确认」
+	// 停下等主人确认（awaiting_input）的回合仍在进行，照旧摊开
 	const turnOpen =
 		working ||
 		(busy === undefined && (indexState ?? ownState) === "awaiting_input");
@@ -1237,19 +1161,11 @@ export const Transcript = memo(function Transcript({
 			mainline || rewinding ? NO_RETRIES : retryErrors(rows, turns.starts),
 		[mainline, rewinding, rows, turns.starts],
 	);
-	// 进行中的回合从哪一行起展开：贴底跟随时随新的一批往后走；主人往上翻着看时按住，正在看的卡不会突然收起
-	const liveHold = useRef<{ turn: string; tail?: string } | null>(null);
-	const openRow = openTurn === undefined ? undefined : rows[openTurn];
-	const heldTail =
-		!pinned && openRow && liveHold.current?.turn === rowKeyOf(openRow)
-			? liveHold.current.tail
-			: undefined;
 	const folds = useMemo(
 		() =>
 			mainline || rewinding
 				? NO_FOLDS
 				: foldTurns(rows, turns.starts, openTurn, rowKeyOf, {
-						tail: heldTail,
 						hasResult: (id) => toolResults.has(id),
 						answered: (id) => askAnswered(toolResultLike(toolResults.get(id))),
 						isWork: (call) =>
@@ -1266,27 +1182,14 @@ export const Transcript = memo(function Transcript({
 			rows,
 			turns.starts,
 			openTurn,
-			heldTail,
 			toolResults,
 			retries.recovered,
 		],
 	);
-	useLayoutEffect(() => {
-		if (openTurn === undefined || !openRow) liveHold.current = null;
-		else if (pinned || liveHold.current?.turn !== rowKeyOf(openRow))
-			liveHold.current = {
-				turn: rowKeyOf(openRow),
-				tail: liveTailKey(rows, openTurn, rowKeyOf),
-			};
-	}, [rows, openTurn, openRow, pinned]);
 	const foldsRef = useRef(folds);
 	foldsRef.current = folds;
 	// 主人点开的回合（按回合首行的行键）；进行中的回合结束时自动收起
 	const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(
-		() => new Set(),
-	);
-	// 长回合点开后的样子：点开的段（`seg:…`）、铺开全部卡片的回合（`all:…`）、列出中间各段的回合（`gap:…`）
-	const [foldParts, setFoldParts] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
 	// 主人手动开合：暂停贴底跟随，以刚点的折叠行（或更正前的顾问标记）为阅读锚点（记下它在视口里的位置），测高与滚动补偿之后把它放回原处，
@@ -1377,43 +1280,7 @@ export const Transcript = memo(function Transcript({
 	const toggleFold = useCallback(
 		(key: string) => {
 			holdFold(key);
-			const fold = foldsRef.current.find((f) => f.key === key);
-			// 每次点开都从按段看起；进行中的段已经全列在下面时，点开就是看卡片
-			setFoldParts((prev) => {
-				const next = new Set(prev);
-				next.delete(`all:${key}`);
-				next.delete(`gap:${key}`);
-				if (
-					fold?.live &&
-					fold.settledAt < 0 &&
-					fold.segments().length <= LIVE_SEGMENTS
-				)
-					next.add(`all:${key}`);
-				return next;
-			});
 			setOpenFolds((prev) => toggled(prev, key));
-		},
-		[holdFold],
-	);
-	const toggleSegment = useCallback(
-		(key: string) => {
-			holdFold(key);
-			setFoldParts((prev) => toggled(prev, key));
-		},
-		[holdFold],
-	);
-	/** 列出中间收着的段：按住点的那一处，它的第一段就在原位 */
-	const openGaps = useCallback(
-		(key: string, at: string) => {
-			holdFold(at);
-			setFoldParts((prev) => new Set(prev).add(`gap:${key}`));
-		},
-		[holdFold],
-	);
-	const toggleAll = useCallback(
-		(key: string) => {
-			holdFold(key);
-			setFoldParts((prev) => toggled(prev, `all:${key}`));
 		},
 		[holdFold],
 	);
@@ -1445,21 +1312,21 @@ export const Transcript = memo(function Transcript({
 			next.delete(seenLiveKey);
 			setOpenFolds(next);
 		}
-		// 点开过的段也一起收好：顾问或后台任务再让这一轮动起来时，不把旧过程重新铺开
-		const ended = folds.find((f) => f.key === seenLiveKey);
-		if (ended && foldParts.size > 0) {
-			const next = new Set(foldParts);
-			for (const s of ended.segments()) next.delete(s.key);
-			if (next.size < foldParts.size) setFoldParts(next);
-		}
 	}
+	const recoveredRef = useRef<ReadonlySet<string>>(new Set());
+	const recovered = useMemo(() => {
+		const next = recoveredIn(folds, (id) => toolResults.get(id));
+		const was = recoveredRef.current;
+		if (next.size !== was.size || [...next].some((id) => !was.has(id)))
+			recoveredRef.current = next;
+		return recoveredRef.current;
+	}, [folds, toolResults]);
+	const [mergeSteps] = useState(createStepMerge);
 	// 收起的回合：整行不画的并入隐藏行，只留保留块的行换成裁过的消息，间距按显示的内容重算
 	const foldView = useMemo(() => {
 		const at = new Map<number, TurnFold>();
 		const hidden = new Set(turns.hidden);
 		const followUps = new Map<number, JsonRecord[]>();
-		const lines = new Map<number, FoldLineAt>();
-		const views = new Map<string, "segments" | "all">();
 		const shut = new Map<number, string>();
 		let shown: BubbleRow[] | null = null;
 		const show = (i: number, message: JsonRecord) => {
@@ -1471,62 +1338,14 @@ export const Transcript = memo(function Transcript({
 		for (const fold of folds) {
 			at.set(fold.start, fold);
 			const open = openFolds.has(fold.key);
-			const all = foldParts.has(`all:${fold.key}`);
-			const segments = open || fold.live ? fold.segments() : [];
-			const long = fold.live
-				? segments.length > LIVE_SEGMENTS || fold.settledAt >= 0
-				: fold.calls.length > SHORT_STEPS && segments.length > 1;
-			if (open && long) views.set(fold.key, all ? "all" : "segments");
-			// 铺得长时在答复上面再给一个收起；只有几行段落时折叠行就在眼前
-			if (
-				open &&
-				long &&
-				!fold.live &&
-				fold.answered &&
-				(all ||
-					foldParts.has(`gap:${fold.key}`) ||
-					segments.some((s) => foldParts.has(s.key)))
-			)
+			// 铺得长时在答复上面再给一个收起
+			if (open && fold.answered && fold.calls.length >= SHUT_FROM)
 				shut.set(fold.end, fold.key);
-			// 短回合点开直接是原来的卡
-			if (open && (all || !(long || fold.live))) continue;
-			/** 收着的过程里照样整行显示的：点开的段；点开回合时还有不属于任何一段的行 */
-			const full = new Set<number>();
-			if (open || fold.live) {
-				const listed = open
-					? segments
-					: segments.filter((s) => s.start > fold.settledAt);
-				const at = segmentLines(listed, {
-					live: fold.live && !open,
-					gapsOpen: foldParts.has(`gap:${fold.key}`),
-					isOpen: (key) => foldParts.has(key),
-					marked: (call) => {
-						const result = toolResultLike(toolResults.get(call.id));
-						if (!result) return false;
-						if (result.isError || asyncFrameOf(result.details)) return true;
-						return (
-							(toolFacts({ name: call.name, args: call.args, result }).counts
-								.agentsFailed ?? 0) > 0
-						);
-					},
-				});
-				for (const [i, line] of at) {
-					lines.set(i, { fold, line });
-					if (line.kind === "segment" && line.open)
-						for (const r of line.segment.rows) full.add(r);
-				}
-				if (open) {
-					const inside = new Set(segments.flatMap((s) => s.rows));
-					for (const i of [...fold.hidden, ...fold.trimmed.keys()])
-						if (!inside.has(i)) full.add(i);
-				}
-			}
-			for (const i of fold.hidden) if (!full.has(i)) hidden.add(i);
-			for (const [i, message] of fold.trimmed)
-				if (!full.has(i)) show(i, message);
+			if (open) continue;
+			for (const i of fold.hidden) hidden.add(i);
+			for (const [i, message] of fold.trimmed) show(i, message);
 			for (const [i, advisors] of fold.followUps) {
 				const away = advisors
-					.filter((a) => !full.has(a))
 					.map((a) => customOf(rows[a]))
 					.filter((m) => m !== undefined);
 				if (away.length > 0) followUps.set(i, away);
@@ -1536,37 +1355,47 @@ export const Transcript = memo(function Transcript({
 		for (const i of retries.merged)
 			if (turns.starts.has(i)) show(i, MERGED_ERROR);
 			else hidden.add(i);
-		if (!shown && hidden.size === turns.hidden.size)
+		const view = shown ?? rows;
+		// 气泡和回退选择按条目来，不并
+		if (mainline || rewinding)
 			return {
 				at,
-				rows,
-				hidden: turns.hidden,
-				gaps,
+				rows: view,
+				hidden,
+				gaps:
+					!shown && hidden.size === turns.hidden.size
+						? gaps
+						: rowGaps(view, turns.footers, hidden),
 				followUps,
-				lines,
-				views,
 				shut,
+				into: NOT_MERGED,
 			};
-		const view = shown ?? rows;
+		const merged = mergeSteps(
+			view,
+			hidden,
+			(i) =>
+				turns.starts.has(i) ||
+				turns.footers.has(i) ||
+				followUps.has(i) ||
+				shut.has(i),
+		);
 		return {
 			at,
-			rows: view,
-			hidden,
-			gaps: lineGaps(rowGaps(view, turns.footers, hidden), lines, hidden, at),
+			...merged,
+			gaps: rowGaps(merged.rows, turns.footers, merged.hidden),
 			followUps,
-			lines,
-			views,
 			shut,
 		};
 	}, [
+		mainline,
+		rewinding,
+		mergeSteps,
 		folds,
 		openFolds,
-		foldParts,
 		rows,
 		turns,
 		gaps,
 		retries.merged,
-		toolResults,
 	]);
 	const hasTail = useContext(TurnTailContext) !== null;
 	const tails = useMemo(
@@ -2083,9 +1912,14 @@ export const Transcript = memo(function Transcript({
 			el.addEventListener(
 				"click",
 				(e) => {
-					const row = (e.target as Element).closest<HTMLElement>(
-						"button[data-fold-key]",
-					);
+					const on = e.target as Element;
+					const row =
+						on.closest<HTMLElement>("button[data-fold-key]") ??
+						// 露着的报错、读文件的纸：按住它们所在的那一步
+						(on.closest(".sp-peek, .rs-paper, .rs-sheet, .rs-said")
+							? (on.closest<HTMLElement>(".nt-read") ??
+								on.closest(".tv-card")?.querySelector<HTMLElement>(".sp-head"))
+							: null);
 					if (row?.dataset.foldKey) holdFold(row.dataset.foldKey);
 				},
 				{ capture: true, signal },
@@ -2882,6 +2716,8 @@ export const Transcript = memo(function Transcript({
 	itemsRef.current = items;
 	const rowsRef = useRef(rows);
 	rowsRef.current = rows;
+	const intoRef = useRef(foldView.into);
+	intoRef.current = foldView.into;
 	const mainlineRef = useRef(mainline);
 	mainlineRef.current = mainline;
 	const hiddenRevealRef = useRef(onHiddenReveal);
@@ -2925,23 +2761,17 @@ export const Transcript = memo(function Transcript({
 					setOpenFolds((prev) =>
 						prev.has(fold.key) ? prev : new Set(prev).add(fold.key),
 					);
-				const segment = fold?.segments().find((s) => s.rows.includes(index));
-				if (segment)
-					setFoldParts((prev) =>
-						prev.has(segment.key) ? prev : new Set(prev).add(segment.key),
-					);
 				cancelJump();
 				cancelSeek.current();
 				stick.current = false;
 				foldAnchor.current = null;
 				setAtBottom(false);
 				pulling.current = false;
-				virtualizer.scrollToIndex(index, { align: "center" });
-				setRevealed(
-					bubbles
-						? { key: row.key }
-						: { key: row.key, toolCallId: hit.toolCallId },
-				);
+				// 并进前一条的：停在画着它的那一行
+				const shownAt = intoRef.current.get(index) ?? index;
+				const key = rowsRef.current[shownAt]?.key ?? row.key;
+				virtualizer.scrollToIndex(shownAt, { align: "center" });
+				setRevealed(bubbles ? { key } : { key, toolCallId: hit.toolCallId });
 				return true;
 			}),
 		[threadId, virtualizer, cancelJump],
@@ -2950,8 +2780,10 @@ export const Transcript = memo(function Transcript({
 		if (!revealed) return;
 		// 工具卡；只描边整行时为空
 		const id = revealed.toolCallId;
+		const quoted = id?.replace(/["\\]/g, "\\$&");
+		// 连着读的文件叠成一堆，一张纸可能是好几次调用
 		const selector =
-			id && `[data-tool-call-id="${id.replace(/["\\]/g, "\\$&")}"]`;
+			quoted && `[data-tool-call-id="${quoted}"], [data-calls~="${quoted}"]`;
 		let card: HTMLElement | null = null;
 		let frame = 0;
 		let tries = 0;
@@ -3043,6 +2875,35 @@ export const Transcript = memo(function Transcript({
 		}
 	}
 	const virtualItems = virtualizer.getVirtualItems();
+	/** 这一行接着上一行的步骤（或先想了一下）：连线从上面接过来；正在想、正在跑的那一行，线上有光 */
+	const wireInto = useCallback(
+		(i: number): "" | "run" | undefined => {
+			const row = foldView.rows[i];
+			if (
+				mainline ||
+				row?.kind !== "message" ||
+				foldView.hidden.has(i) ||
+				turns.starts.has(i) ||
+				foldView.gaps[i] !== 0
+			)
+				return undefined;
+			const blocks = row.message.content;
+			const first = Array.isArray(blocks) ? blocks.find(isRecord) : undefined;
+			if (first?.type !== "thinking" && first?.type !== "toolCall")
+				return undefined;
+			return row.live ? "run" : "";
+		},
+		[foldView, turns.starts, mainline],
+	);
+	/** 往下接到哪：中间不画的行跳过 */
+	const wireFrom = useCallback(
+		(i: number) => {
+			let k = i + 1;
+			while (k < foldView.rows.length && foldView.hidden.has(k)) k++;
+			return wireInto(k);
+		},
+		[foldView, wireInto],
+	);
 	const rendered = useMemo(() => {
 		const now = performance.now();
 		// 同一批到达的几行（一次并入多条消息）依次错开入场，像一条条发来
@@ -3054,10 +2915,8 @@ export const Transcript = memo(function Transcript({
 			const fold = foldView.at.get(v.index);
 			const foldOpen = fold !== undefined && openFolds.has(fold.key);
 			const followUp = foldView.followUps.get(v.index);
-			const segment = foldView.lines.get(v.index);
-			const gapKey = segment?.line.kind === "gap" ? segment.line.key : "";
 			const shut = foldView.shut.get(v.index);
-			/** 本行收着、没有留下的内容：段落行下面不留空 */
+			/** 本行收着、没有留下的内容：折叠行下面不留空 */
 			const bare =
 				foldView.hidden.has(v.index) || emptied(foldView.rows[v.index]);
 			// 会话分隔线、自动消息与 agent 各块都铺满正文列；主人的用户气泡右侧让出头像列（pr-10，气泡模式不放头像）
@@ -3122,6 +2981,8 @@ export const Transcript = memo(function Transcript({
 					data-entry-id={rowEntryId}
 					data-run={runs?.[v.index]}
 					data-live={rowLive ? "1" : undefined}
+					data-wire={wireFrom(v.index)}
+					data-wired={wireInto(v.index) !== undefined ? "" : undefined}
 					data-rewind-selected={rewindSelected ? "1" : undefined}
 					data-rewind-dropped={rewindDropped ? "1" : undefined}
 					ref={measureRow}
@@ -3201,37 +3062,7 @@ export const Transcript = memo(function Transcript({
 									fold={fold}
 									open={foldOpen}
 									onToggle={toggleFold}
-									view={foldView.views.get(fold.key)}
-									onView={toggleAll}
 								/>
-							</div>
-						)}
-						{segment && (
-							// 段落行：挂在这一段的第一行上面，点开后原来的卡片从它下面长出来
-							<div
-								className="tx-enter @container/fold"
-								data-fold-key={
-									segment.line.kind === "segment"
-										? segment.line.segment.key
-										: segment.line.key
-								}
-								style={{ marginBottom: !turn && bare ? 0 : GAP_PROC }}
-							>
-								{segment.line.kind === "segment" ? (
-									<FoldSegmentLine
-										segment={segment.line.segment}
-										live={segment.fold.live}
-										open={segment.line.open}
-										onToggle={toggleSegment}
-										startedAt={startOf(rows, segment.line.segment)}
-									/>
-								) : (
-									<FoldGapLine
-										segments={segment.line.segments}
-										steps={segment.line.steps}
-										onOpen={() => openGaps(segment.fold.key, gapKey)}
-									/>
-								)}
 							</div>
 						)}
 						{shut !== undefined && item && (
@@ -3314,6 +3145,8 @@ export const Transcript = memo(function Transcript({
 			);
 		});
 	}, [
+		wireFrom,
+		wireInto,
 		virtualItems,
 		log,
 		rows,
@@ -3324,9 +3157,6 @@ export const Transcript = memo(function Transcript({
 		foldView,
 		openFolds,
 		toggleFold,
-		toggleSegment,
-		toggleAll,
-		openGaps,
 		shutFold,
 		holdFold,
 		latest,
@@ -3358,12 +3188,15 @@ export const Transcript = memo(function Transcript({
 					ref={setScrollEl}
 					onScroll={onScroll}
 					className={`h-full overflow-y-auto [overflow-anchor:none] ${coarse ? "overscroll-y-contain" : "overscroll-y-none"} ${railOn ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""}`}
-					style={{
-						// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
-						paddingRight: railOn ? scrollbarWidth() : undefined,
-						scrollPaddingTop: insetTop,
-						scrollPaddingBottom: insetBottom,
-					}}
+					style={
+						{
+							// 换成分段滚动条后原来那条不占宽度了，用同样宽的内边距补上，正文不挪动
+							paddingRight: railOn ? scrollbarWidth() : undefined,
+							"--inset-top": `${insetTop}px`,
+							scrollPaddingTop: insetTop,
+							scrollPaddingBottom: insetBottom,
+						} as CSSProperties
+					}
 					data-testid="transcript"
 					data-ask-keys=""
 				>
@@ -3390,7 +3223,7 @@ export const Transcript = memo(function Transcript({
 								</button>
 							</div>
 						)}
-						<ActiveToolCallsContext.Provider value={activeTools}>
+						<RecoveredContext.Provider value={recovered}>
 							<EnterArmedContext.Provider value={armed}>
 								<BubbleModeContext.Provider value={mainline}>
 									<LiveLatestContext.Provider value={liveLatest}>
@@ -3400,7 +3233,7 @@ export const Transcript = memo(function Transcript({
 									</LiveLatestContext.Provider>
 								</BubbleModeContext.Provider>
 							</EnterArmedContext.Provider>
-						</ActiveToolCallsContext.Provider>
+						</RecoveredContext.Provider>
 						{rewind?.emptyFilterText && rows.length === 0 && (
 							<div
 								data-testid="rewind-empty-filter"

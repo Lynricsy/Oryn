@@ -424,6 +424,16 @@ body {
 @utility pb-safe {
 	padding-bottom: var(--safe-bottom);
 }
+/* 整页滚动区的底边距：平时让开安全区，弹出键盘时让到键盘上沿，靠下的输入框才滚得上来，贴底的条（sticky）也跟着抬起。
+   宽屏的纸面自己已经离窗口底边隔着安全区（里面的 --safe-bottom 是 0），这一段不重复算 */
+@utility pb-page {
+	padding-bottom: max(
+		var(--safe-bottom),
+		var(--kb-inset) +
+		var(--safe-bottom) -
+		max(env(safe-area-inset-bottom, 0px), var(--host-safe-bottom))
+	);
+}
 @utility pl-safe {
 	padding-left: var(--safe-left);
 }
@@ -3460,7 +3470,8 @@ main.pt-safe[data-safe-bleed] {
 /*
  * 设置页：灰一档的底托住悬浮的分组卡片（深色主题的卡片自己抬亮，底仍用纸面）；页内开关打开时用主题色，开没开一眼能看出。
  */
-.settings-body {
+.settings-body,
+.project-settings {
 	--switch-on: var(--brand);
 	--switch-on-fg: var(--brand-fg);
 }

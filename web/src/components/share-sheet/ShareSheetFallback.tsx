@@ -106,7 +106,7 @@ function FallbackBody({ p }: { p: ShareSheetPayload }): ReactNode {
 					)}
 				</div>
 			)}
-			<ul className="-mx-3 flex flex-col">
+			<ul className="-mx-2 flex flex-col">
 				{(p.url || body) && (
 					<Item
 						icon="copy"

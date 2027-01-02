@@ -45,6 +45,7 @@ import {
 	type LauncherErrorCode,
 	type LauncherInfo,
 	type LauncherState,
+	mobilePlatform,
 	onInsets,
 	onState,
 	scanQr,
@@ -198,7 +199,7 @@ export function Launcher(): ReactNode {
 			fire("host_set_chrome", { dark: c.dark, color: c.color }),
 		);
 		const offInsets = onInsets((g) =>
-			applyDeviceGeometry(document.documentElement, g),
+			applyDeviceGeometry(document.documentElement, g, mobilePlatform()),
 		);
 		return () => {
 			offChrome();

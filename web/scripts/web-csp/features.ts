@@ -300,11 +300,28 @@ export const featureScenarios: Scenario[] = [
 					const views = [...list.querySelectorAll("canvas, iframe, svg")].map(
 						(e) => e.tagName.toLowerCase(),
 					);
-					list.scrollTop -= list.clientHeight * 0.8;
-					return { top: list.scrollTop, views };
+					// 还在跑的对话会跟着底：先像人一样拨一下滚轮，不然滚上去又被带回来
+					const up = -list.clientHeight * 0.8;
+					list.dispatchEvent(
+						new WheelEvent("wheel", { deltaY: up, bubbles: true }),
+					);
+					list.scrollTop += up;
+					const html = list.querySelector(
+						'[data-tool-call-id="toolu_zoo_view_html"]',
+					);
+					return { top: list.scrollTop, views, html: html !== null };
 				});
 				assert(at, "没有找到对话列表");
 				for (const v of at.views) seen.add(v);
+				// 视图的框要先取一次地址：等它出来再接着滚，滚走了就卸载了
+				if (at.html && !seen.has("iframe"))
+					await d.page
+						.locator('[data-tool-call-id="toolu_zoo_view_html"] iframe')
+						.waitFor({ state: "attached" })
+						.then(
+							() => seen.add("iframe"),
+							() => {},
+						);
 				await d.page.waitForTimeout(120);
 				if (at.top <= 0) break;
 			}

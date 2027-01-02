@@ -353,10 +353,7 @@ describe("思考块随思考开合", () => {
 			delta: "先看内核版本",
 		});
 		const { container, rerender } = render(liveRow(live));
-		expect(screen.getByRole("button", { name: /思考中/ })).toHaveAttribute(
-			"aria-expanded",
-			"true",
-		);
+		expect(screen.getByRole("button", { name: /正在想/ })).toBeInTheDocument();
 		expect(
 			container.querySelector('[data-ask-scope="thinking"]')?.textContent,
 		).toBe("先看内核版本");
@@ -372,7 +369,7 @@ describe("思考块随思考开合", () => {
 		);
 		const head = screen.getByRole("button", { name: /思考/ });
 		expect(head).toHaveAttribute("aria-expanded", "false");
-		expect(head.textContent).not.toContain("思考中");
+		expect(head.textContent).not.toContain("正在想");
 		expect(container.querySelector('[data-ask-scope="thinking"]')).toBeNull();
 	});
 
@@ -405,7 +402,7 @@ describe("思考块随思考开合", () => {
 			),
 		);
 		expect(screen.getByRole("button", { name: /思考/ }).textContent).toContain(
-			"评估界面方案 用 <Tabs> 分开 <div> 方案",
+			"评估界面方案",
 		);
 	});
 
@@ -440,8 +437,14 @@ describe("思考块随思考开合", () => {
 			vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
 				new DOMRect(0, 0, 100, 40),
 			);
-			vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(
-				40,
+			// 收完的那一刻展开体让开，外框只剩卡头
+			vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+				function (this: HTMLElement) {
+					return this.hasAttribute("data-settled") ||
+						this.parentElement?.closest("[data-settled]")
+						? 10
+						: 40;
+				},
 			);
 			rerender(
 				liveRow(
@@ -450,11 +453,11 @@ describe("思考块随思考开合", () => {
 			);
 			const body = () => container.querySelector('[data-ask-scope="thinking"]');
 			expect(body()).not.toBeNull();
-			// 排版保持到动画结束：外框（思考块正文）从底边裁掉 0 → 40px，透明度 1 → 0
+			// 排版保持到动画结束：整步从底边裁到只剩卡头（四周留出影子），正文淡出
 			expect(animate).toHaveBeenCalledWith(
 				[
-					{ clipPath: "inset(0 0 0px 0 round 0px)" },
-					{ clipPath: "inset(0 0 40px 0 round 0px)" },
+					{ clipPath: expect.stringMatching(/^inset\(-40px -40px -\d+px/) },
+					{ clipPath: expect.stringMatching(/^inset\(-40px -40px [1-9]/) },
 				],
 				expect.objectContaining({ fill: "forwards" }),
 			);
@@ -1136,70 +1139,22 @@ describe("助手头像闪烁", () => {
 		expect(layoutTurns([...items, user(6)]).openStart).toBeUndefined();
 	});
 
-	it("工具卡回合结束自动收起后，顾问建议让线程重新 working 时不再自动展开", () => {
+	it("跑着的步骤也是一行：不自动点开，点开过的跑完还开着", () => {
 		const call = msg(2, {
 			role: "assistant",
 			content: [
-				{ type: "toolCall", id: "call_adv", name: "bash", arguments: {} },
+				{ type: "toolCall", id: "call_run", name: "bash", arguments: {} },
 			],
 		});
-		const advisor: TranscriptItem = {
-			kind: "custom_message",
-			key: "e3",
-			seq: 3,
-			entryId: "E3",
-			entry: {
-				customType: "advisor",
-				content: '<advisory severity="concern">\n漏了错误检查\n</advisory>',
-				display: true,
-			},
-		};
 		const { container, rerenderRows } = renderTranscript("working", [
 			user(1),
 			call,
 		]);
-		const head = () => container.querySelector(".tv-head");
-		expect(head()).toHaveAttribute("aria-expanded", "true");
-		const thread = (state: Thread["state"]) => ({
-			threads: { [ctx.threadId]: { id: ctx.threadId, state } as Thread },
-		});
-		act(() => indexStore.setState(thread("idle")));
-		// 回合结束后整轮过程收进折叠行；点开后卡片仍是收起的
-		const fold = container.querySelector<HTMLElement>(
-			"[data-turn-fold] button",
-		);
-		if (!fold) throw new Error("缺少折叠行");
-		fireEvent.click(fold);
+		const head = () => container.querySelector(".sp-head");
 		expect(head()).toHaveAttribute("aria-expanded", "false");
-		act(() => indexStore.setState(thread("working")));
-		rerenderRows([user(1), call, advisor]);
-		expect(screen.getByTestId("advisor-card")).not.toBeNull();
-		expect(head()).toHaveAttribute("aria-expanded", "false");
-	});
-
-	it("工作中进入 Rewind 搜索、过滤掉当前一批后按 Esc 退出：仍在运行的工具卡照常展开", () => {
-		const call = msg(2, {
-			role: "assistant",
-			content: [
-				{ type: "toolCall", id: "call_rw", name: "bash", arguments: {} },
-			],
-		});
-		const rewind: RewindTranscriptState = {
-			selectedKey: null,
-			selectableKeys: new Set(),
-			droppedKeys: new Set(),
-			badge: "",
-			onPick: () => {},
-		};
-		const { container, rerenderRows } = renderTranscript("working", [
-			user(1),
-			call,
-		]);
-		const head = () => container.querySelector(".tv-head");
+		fireEvent.click(head() as Element);
 		expect(head()).toHaveAttribute("aria-expanded", "true");
-		rerenderRows([user(1)], rewind);
-		expect(head()).toBeNull();
-		rerenderRows([user(1), call]);
+		rerenderRows([user(1), call, msg(3, { role: "assistant", content: [] })]);
 		expect(head()).toHaveAttribute("aria-expanded", "true");
 	});
 
@@ -1486,31 +1441,21 @@ describe("贴底跟随", () => {
 			}),
 		);
 	const heads = (el: HTMLElement) =>
-		[...el.querySelectorAll(".tv-head")].map((h) =>
+		[...el.querySelectorAll(".sp-head")].map((h) =>
 			h.getAttribute("aria-expanded"),
 		);
 
-	it("往上翻着看时，新的一批开始也不收正在读的卡；回到底部立刻收", () => {
+	it("新的一批开始，前面的步骤留在原处，点开的也不收", () => {
 		working(true);
-		const { el, m, rerender } = mount([user(1), step(2)]);
-		m.top = 500;
-		fireEvent.scroll(el);
+		const { el, rerender } = mount([user(1), step(2)]);
+		fireEvent.click(el.querySelector(".sp-head") as Element);
 		expect(heads(el)).toEqual(["true"]);
-		m.height = 3000;
-		fireEvent.wheel(el, { deltaY: -120 });
-		m.top = 400;
-		fireEvent.scroll(el);
 		rerender([user(1), step(2), step(3)]);
-		expect(heads(el)).toEqual(["true", "true"]);
-		expect(el.querySelector("[data-fold-segment]")).toBeNull();
-		// 没有新消息，只是回到底部
-		fireEvent.click(jump() as HTMLElement);
-		expect(heads(el)).toEqual(["true"]);
-		expect(el.querySelectorAll("[data-fold-segment]")).toHaveLength(1);
+		expect(heads(el)).toEqual(["true", "false"]);
 		working(false);
 	});
 
-	it("结论之后顾问让 agent 又动起来：之前点开过的过程不重新铺在结论上面", () => {
+	it("结论之后顾问让 agent 又动起来：结论之前的过程不重新铺在结论上面", () => {
 		const answered = [
 			user(1),
 			step(2),
@@ -1519,9 +1464,6 @@ describe("贴底跟随", () => {
 		];
 		working(true);
 		const { el, rerender } = mount([user(1), step(2), step(3)]);
-		const segment = el.querySelector<HTMLElement>("[data-fold-segment]");
-		if (!segment) throw new Error("缺少段落行");
-		fireEvent.click(segment);
 		expect(heads(el)).toHaveLength(2);
 		rerender(answered);
 		working(false);
@@ -1529,7 +1471,6 @@ describe("贴底跟随", () => {
 		working(true);
 		rerender([...answered, step(5)]);
 		expect(heads(el)).toHaveLength(1);
-		expect(el.querySelector("[data-fold-segment]")).toBeNull();
 		working(false);
 	});
 

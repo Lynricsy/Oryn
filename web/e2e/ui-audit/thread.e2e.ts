@@ -330,7 +330,7 @@ overlay(
 	async (p, info) => {
 		await scrollTranscript(p, 0.3);
 		const head = p
-			.locator("[data-testid=transcript] .tv-head[data-ctx-touch]")
+			.locator("[data-testid=transcript] .sp-head[data-ctx-touch]")
 			.first();
 		await head.scrollIntoViewIfNeeded();
 		if (!isMobile(info)) {

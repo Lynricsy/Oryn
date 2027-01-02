@@ -37,7 +37,7 @@ describe("read 卡片", () => {
 		);
 		expect(dim).toEqual(["1", "4"]);
 		// 读数只数所选范围内的行，并给出总行数
-		expect(c.querySelector(".tv-meta")?.textContent).toBe("2 / 40 行");
+		expect(c.querySelector(".sp-read")?.textContent).toBe("2 / 40 行");
 	});
 
 	it("displayContent 的 null 行号是省略行", () => {
@@ -85,7 +85,7 @@ describe("read 卡片", () => {
 		);
 		expect(c.querySelector(".tv-dir-row--more")).not.toBeNull();
 		expect(c.querySelector(".tv-dir-size")?.textContent).toBe("1.2KB");
-		expect(c.querySelector(".tv-meta")?.textContent).toBe("3 项");
+		expect(c.querySelector(".sp-read")?.textContent).toBe("3 项");
 	});
 
 	it("出错时文件头条之后是醒目的错误首行，没有读数", () => {
@@ -100,7 +100,7 @@ describe("read 卡片", () => {
 		expect(c.querySelector(".tv-errblock-head")?.textContent).toContain(
 			"Path not found",
 		);
-		expect(c.querySelector(".tv-meta")?.textContent ?? "").toBe("");
+		expect(c.querySelector(".sp-num:not(:empty)")).toBeNull();
 	});
 
 	it("组合读取不能因末尾转写吞掉前面的文件", () => {
@@ -128,7 +128,7 @@ describe("read 卡片", () => {
 		expect(
 			[...c.querySelectorAll(".tv-transcript-row")].map((r) => r.textContent),
 		).toEqual(["01:30先看日志。", "01:42[music]"]);
-		expect(c.querySelector(".tv-meta")?.textContent).toBe("转写");
+		expect(c.querySelector(".sp-read")?.textContent).toBe("转写");
 		expect(c.querySelector(".tv-read-caption")?.textContent).toContain(
 			"google/gemini-4.0-flash",
 		);

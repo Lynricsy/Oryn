@@ -5,7 +5,7 @@
  * 只读的分享页、没有 orb 的线程只显示文字。
  */
 import type { TFunction } from "i18next";
-import { type ReactNode, useContext, useState } from "react";
+import { type ReactNode, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TranscriptContext } from "../../components/transcript/context";
 import { resolveLocalPath } from "../../lib/embed-target";
@@ -184,6 +184,53 @@ function SnippetItem({
 	);
 }
 
+/** 所有包名开头共有的那几段（到 `/` 为止）；只有一个包时没有。 */
+function stemOf(names: readonly string[]): string {
+	const [first = "", ...rest] = names;
+	if (rest.length === 0) return "";
+	let end = first.lastIndexOf("/") + 1;
+	for (const n of rest)
+		while (end > 0 && !n.startsWith(first.slice(0, end)))
+			end = first.lastIndexOf("/", end - 2) + 1;
+	return first.slice(0, end);
+}
+
+/** 一个包一行。手机上放不下时省掉共有的开头和中间，留住最后一段；点名字看全名。 */
+function PackageRow({
+	name,
+	ok,
+	note,
+	stem,
+}: {
+	name: string;
+	ok: boolean;
+	note: string;
+	stem: string;
+}): ReactNode {
+	const [full, setFull] = useState(false);
+	const rest = name.slice(stem.length);
+	const leaf = rest.lastIndexOf("/") + 1;
+	return (
+		<li className="tv-lens-row tv-lens-pkg" data-full={full ? "" : undefined}>
+			<span className={ok ? "tv-lens-ok" : "tv-lens-err"}>
+				{ok ? "ok" : "FAIL"}
+			</span>
+			{/* biome-ignore lint/a11y/useKeyWithClickEvents: 只是视觉上省略，读屏读到的一直是全名 */}
+			{/* biome-ignore lint/a11y/noStaticElementInteractions: 同上 */}
+			<span
+				className="tv-lens-mono tv-lens-name"
+				title={name}
+				onClick={() => setFull(!full)}
+			>
+				{stem && <span className="tv-lens-stem">{stem}</span>}
+				{leaf > 0 && <span className="tv-lens-dir">{rest.slice(0, leaf)}</span>}
+				<span className="tv-lens-leaf">{rest.slice(leaf)}</span>
+			</span>
+			<span className="tv-lens-faint">{note}</span>
+		</li>
+	);
+}
+
 function TestsView({
 	lens,
 	truncated,
@@ -198,6 +245,10 @@ function TestsView({
 	const { t } = useTranslation();
 	const counts = testReadout(lens, truncated);
 	const verdict = testVerdict(lens, truncated, succeeded);
+	const stem = useMemo(
+		() => stemOf((lens.packages ?? []).map((p) => p.name)),
+		[lens],
+	);
 	return (
 		<>
 			<div className="tv-lens-head">
@@ -218,13 +269,13 @@ function TestsView({
 			{lens.packages && lens.packages.length > 0 && (
 				<ul className="tv-lens-list tv-lens-list--dense">
 					{lens.packages.map((p, i) => (
-						<li key={i} className="tv-lens-row">
-							<span className={p.ok ? "tv-lens-ok" : "tv-lens-err"}>
-								{p.ok ? "ok" : "FAIL"}
-							</span>
-							<span className="tv-lens-mono">{p.name}</span>
-							<span className="tv-lens-faint">{p.note}</span>
-						</li>
+						<PackageRow
+							key={i}
+							name={p.name}
+							ok={p.ok}
+							note={p.note}
+							stem={stem}
+						/>
 					))}
 				</ul>
 			)}

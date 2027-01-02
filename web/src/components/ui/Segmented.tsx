@@ -4,6 +4,10 @@
 import type { ReactNode } from "react";
 import { tabClass } from "./primitives";
 
+/** 分段按钮里的一格；选中的浮在槽上。自己排版的分段（链接、带条数的）也用它，深浅两色才一致。 */
+export const segmentClass = (on: boolean): string =>
+	`${tabClass(on)} h-6 ${on ? "bg-[var(--segment-on)] shadow-xs" : ""}`;
+
 export function Segmented<T extends string>({
 	label,
 	value,
@@ -34,7 +38,7 @@ export function Segmented<T extends string>({
 					{...{ [attr]: o }}
 					aria-pressed={value === o}
 					onClick={() => onChange(o)}
-					className={`${tabClass(value === o)} h-6 ${value === o ? "bg-panel shadow-xs" : ""}`}
+					className={segmentClass(value === o)}
 				>
 					{text(o)}
 				</button>

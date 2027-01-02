@@ -51,8 +51,8 @@ describe("debug 卡片", () => {
 				snapshot: STOPPED,
 			}),
 		);
-		expect(q(c, ".tv-sum")).toHaveTextContent("启动");
-		expect(q(c, ".tv-meta")).toHaveTextContent("停在 hub.go:118");
+		expect(q(c, ".sp-obj")).toHaveTextContent("启动");
+		expect(q(c, ".sp-read")).toHaveTextContent("停在 hub.go:118");
 		const bar = q(c, ".tv-dbg-bar");
 		expect(bar?.className).toContain("tv-dbg-bar--stop");
 		expect(bar).toHaveTextContent("已暂停");
@@ -88,7 +88,7 @@ describe("debug 卡片", () => {
 				],
 			}),
 		);
-		expect(q(c, ".tv-meta")).toHaveTextContent("2 帧");
+		expect(q(c, ".sp-read")).toHaveTextContent("2 帧");
 		const rows = [...c.querySelectorAll(".tv-dbg-list .tv-dbg-row")];
 		expect(rows).toHaveLength(2);
 		expect(rows[0]?.className).toContain("tv-dbg-row--current");
@@ -112,7 +112,7 @@ describe("debug 卡片", () => {
 				],
 			}),
 		);
-		expect(q(c, ".tv-meta")).toHaveTextContent("2 个变量");
+		expect(q(c, ".sp-read")).toHaveTextContent("2 个变量");
 		const rows = [...c.querySelectorAll(".tv-dbg-vars tr")];
 		expect(rows.map((r) => r.textContent)).toEqual(["▸n3int", "▸mmap[2]map"]);
 		expect(rows[1]?.querySelector(".tv-dbg-expand[data-on]")).not.toBeNull();
@@ -136,8 +136,8 @@ describe("debug 卡片", () => {
 				],
 			}),
 		);
-		expect(q(c, ".tv-meta")).toHaveTextContent("2 个断点");
-		expect(q(c, ".tv-meta .tv-meta-warn")).toHaveTextContent("1 个未验证");
+		expect(q(c, ".sp-read")).toHaveTextContent("2 个断点");
+		expect(q(c, ".sp-read .tv-meta-warn")).toHaveTextContent("1 个未验证");
 		const dots = [...c.querySelectorAll(".tv-dbg-bp")].map((d) =>
 			d.classList.contains("tv-dbg-bp--on"),
 		);
@@ -160,7 +160,7 @@ describe("debug 卡片", () => {
 				},
 			}),
 		);
-		expect(q(c, ".tv-meta .tv-meta-err")).toHaveTextContent("已退出 2");
+		expect(q(c, ".sp-read .tv-meta-err")).toHaveTextContent("已退出 2");
 		expect(q(c, ".tv-dbg-bar")?.className).toContain("tv-dbg-bar--err");
 	});
 
@@ -174,7 +174,7 @@ describe("debug 卡片", () => {
 				snapshot: { id: "1", adapter: "dlv", status: "running" },
 			}),
 		);
-		expect(q(c, ".tv-meta .tv-meta-warn")).toHaveTextContent("仍在运行");
+		expect(q(c, ".sp-read .tv-meta-warn")).toHaveTextContent("仍在运行");
 		expect(q(c, ".tv-note--warn")).toHaveTextContent("pause");
 	});
 
@@ -190,7 +190,7 @@ describe("debug 卡片", () => {
 				],
 			}),
 		);
-		expect(q(c, ".tv-meta")).toHaveTextContent("2 条指令");
+		expect(q(c, ".sp-read")).toHaveTextContent("2 条指令");
 		expect(q(c, ".tv-dbg-asm--ip")).toHaveTextContent("push rbp");
 	});
 
@@ -203,7 +203,7 @@ describe("debug 卡片", () => {
 				memoryData: btoa("ABCD"),
 			}),
 		);
-		expect(q(c, ".tv-meta")).toHaveTextContent("4 字节");
+		expect(q(c, ".sp-read")).toHaveTextContent("4 字节");
 		expect(q(c, ".tv-sec--out pre")).toHaveTextContent(
 			"0x00001000 41 42 43 44",
 		);
@@ -223,7 +223,7 @@ describe("debug 卡片", () => {
 				isError: true,
 			},
 		);
-		expect(q(c, ".tv-meta")).toBeEmptyDOMElement();
+		expect(q(c, ".sp-num:not(:empty)")).toBeNull();
 		expect(q(c, ".tv-note--err")).toHaveTextContent(
 			"adapter 'debugpy' is not available",
 		);
@@ -232,7 +232,7 @@ describe("debug 卡片", () => {
 
 	it("运行中、参数残缺：不崩，摘要给出已到的动作", () => {
 		const c = card({ action: "step_over" }, undefined, true);
-		expect(q(c, ".tv-sum")).toHaveTextContent("单步跳过");
-		expect(q(c, ".tv-meta")).toBeEmptyDOMElement();
+		expect(q(c, ".sp-obj")).toHaveTextContent("单步跳过");
+		expect(q(c, ".sp-num:not(:empty)")).toBeNull();
 	});
 });

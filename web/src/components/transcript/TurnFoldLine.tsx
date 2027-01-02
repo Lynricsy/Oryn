@@ -224,9 +224,6 @@ interface FoldLineProps {
 	/** 整轮过程已展开（行仍在，可再收起）。 */
 	open: boolean;
 	onToggle: (key: string) => void;
-	/** 长回合点开后：正在按段看，还是铺开了全部卡片；短回合没有。 */
-	view?: "segments" | "all";
-	onView?: (key: string) => void;
 }
 
 /** 折叠行。 */
@@ -244,8 +241,6 @@ function FoldRow({
 	fold,
 	open,
 	onToggle,
-	view,
-	onView,
 	inputs,
 }: FoldLineProps & { inputs: readonly ToolCallInput[] }): ReactNode {
 	const { t } = useTranslation();
@@ -444,28 +439,6 @@ function FoldRow({
 					className={`shrink-0 text-ghost transition-transform duration-150 motion-reduce:transition-none group-hover/fold:text-faint ${open ? "rotate-90" : ""}`}
 				/>
 			</button>
-			{view && (
-				<button
-					type="button"
-					data-fold-view={view}
-					className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs text-faint transition-colors duration-150 hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
-					aria-label={t(
-						view === "all"
-							? "transcript.turnFold.bySegment"
-							: "transcript.turnFold.showAll",
-					)}
-					onClick={() => onView?.(fold.key)}
-				>
-					<Icon name={view === "all" ? "list" : "stack"} size={13} />
-					<span className="hidden @md/fold:inline">
-						{t(
-							view === "all"
-								? "transcript.turnFold.bySegment"
-								: "transcript.turnFold.showAll",
-						)}
-					</span>
-				</button>
-			)}
 			{extra}
 		</div>
 	);

@@ -1011,7 +1011,7 @@ function PickDialog({
 				</Button>
 			}
 		>
-			<div className="flex h-[min(26rem,52dvh)] flex-col gap-2">
+			<div className="flex h-[min(26rem,52dvh,var(--dialog-room))] flex-col gap-2">
 				<TextInput
 					type="search"
 					value={find}
