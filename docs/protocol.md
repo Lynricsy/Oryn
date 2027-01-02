@@ -7806,7 +7806,7 @@ Space 协调者的 `abort_thread {threadId, reason}`（M56；全局助手的同�
 
 工作区里没推送的提交、stash、本地标签、暂存区与没提交的改动（含未跟踪文件），每轮结束后在控制面存一份，环境没了也能放回新环境。实现在 `internal/keep/code.go`（控制面）与 `internal/orbdrt/keeprepos.go`、`keeprestore.go`（orbd）。
 
-- **开关**：`Project.keepUnpushed`，缺省开。同一台 orb 上只要有一个线程的项目关了就不存；取到一半时关掉的那一份也不登记。已有的保留到主人删除（`GET/DELETE /api/v1/projects/{id}/kept-code`）。删除前先给主人看会丢哪些：`GET …/kept-code/list` 列出各份的线程、分支、没推送的提交数与改动数，`onlyCopy` 表示环境里已经没有（仓库没了、环境删了，或换了新环境还没放回），排在前面；至多列 50 份，其余只在 `more` 里给个数，`moreOnlyCopy` 是其中环境里已经没有的份数上限。没有项目的线程照存。
+- **开关**：`Project.keepUnpushed`，缺省开。同一台 orb 上只要有一个线程的项目关了就不存；取到一半时关掉的那一份也不登记。已有的保留到主人删除（`GET/DELETE /api/v1/projects/{id}/kept-code`）。删除前先给主人看会丢哪些：`GET …/kept-code/list` 列出各份的线程、分支、没推送的提交数与改动数，`onlyCopy` 表示环境里已经没有（仓库没了、环境删了，或换了新环境还没放回），排在前面；至多列 50 份，其余只在 `more` 里给个数，`moreOnlyCopy` 是其中环境里已经没有的份数。没有项目的线程照存。
 - **何时存**：线程离开 `working` 时、orb 连上时，每台 orb 同时只跑一次。存不成不影响回合。
 - **orbd 接口**（hello 特性 `keep-repos`；runner 与协调宿主没有）：`GET /keep/repos` 列出每个仓库没推送的内容与它的标识 `tag`；`POST /keep/repos/pack` 按 `want` / `have` 给一个 git pack，`have` 不在仓库里时回 409 `keep_have_missing`，控制面把上一份标成 `gone`、从头另存一份；`want` 为空时只确认 `have` 还在；`GET /keep/repos/lfs` 给 LFS 文件的本体；`POST /keep/repos/restore` 放回。
 - **不碰用户的东西**：不推到远端，不改分支、暂存区、stash 与工作区，不跑钩子。工作区的样子用另一份暂存区写成快照提交，由 `refs/oryn/keep/snapshot` 保住。

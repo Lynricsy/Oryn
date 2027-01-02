@@ -566,6 +566,13 @@ func TestCodeRecloned(t *testing.T) {
 	assert.Zero(t, e.count("SELECT COUNT(*) FROM kept_repos"), "还是原来的仓库、全部推送了：照常删")
 }
 
+func shownIDs(l apigen.KeptCodeList) (ids []string) {
+	for _, v := range l.Items {
+		ids = append(ids, v.ID)
+	}
+	return ids
+}
+
 // 「全部删除」的名单：只剩这一份的在前，放回过的不算；解不开的、线程没了的照样列出来；多出来的只给个数，和真会删掉的份数对得上。
 func TestProjectCodeList(t *testing.T) {
 	e := newEnv(t)
@@ -633,4 +640,16 @@ func TestProjectCodeList(t *testing.T) {
 	assert.Len(t, l.Items, 50)
 	assert.Equal(t, 12, l.More)
 	assert.Equal(t, 12, l.MoreOnlyCopy)
+
+	// 没列出来的里有放回过的：放回的环境还在就不算，也删了的照算
+	e.exec(`UPDATE orbs SET state = 'ready' WHERE id = 'orb-2'`)
+	rest := `id NOT IN (SELECT value FROM json_each('["` + strings.Join(shownIDs(l), `","`) + `"]'))`
+	e.exec(`UPDATE kept_repos SET restored_to = 'orb-2' WHERE id IN (SELECT id FROM kept_repos WHERE ` + rest + ` LIMIT 5)`)
+	assert.Equal(t, 7, list().MoreOnlyCopy)
+	e.exec(`UPDATE kept_repos SET restored_to = 'orb-2' WHERE ` + rest)
+	l = list()
+	assert.Equal(t, 12, l.More)
+	assert.Zero(t, l.MoreOnlyCopy, "全都放回过")
+	e.exec(`UPDATE orbs SET state = 'deleted' WHERE id = 'orb-2'`)
+	assert.Equal(t, 12, list().MoreOnlyCopy, "放回的那个环境也删了")
 }

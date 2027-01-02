@@ -78,6 +78,30 @@ func (q *Queries) ClearKeptPending(ctx context.Context, threadID string) error {
 	return err
 }
 
+const countKeptNotBack = `-- name: CountKeptNotBack :one
+SELECT COUNT(*) FROM kept_repos AS r WHERE r.id IN (/*SLICE:ids*/?) AND NOT (r.restored_to IS NOT NULL AND EXISTS (
+    SELECT 1 FROM orbs AS n WHERE n.id = r.restored_to AND n.state <> 'deleted'))
+`
+
+// How many of these copies are not back in an environment that still exists (same test as back in GetKeptReposByID).
+// restored_to is stored after meta, so every copy that was put back costs a walk over its list: only pass the rows that are away.
+func (q *Queries) CountKeptNotBack(ctx context.Context, ids []string) (int64, error) {
+	query := countKeptNotBack
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteKeptFile = `-- name: DeleteKeptFile :exec
 DELETE FROM kept_files WHERE thread_id = ?1 AND path = ?2
 `

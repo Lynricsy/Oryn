@@ -687,10 +687,18 @@ func (s *Service) ProjectCodeList(ctx context.Context, projectID string) (apigen
 	}
 	shown := all[:min(len(all), keptListMax)]
 	out.More = len(all) - len(shown)
+	var rest []string
 	for _, r := range all[len(shown):] {
-		if r.Away { // 放回过的也算进来：要分清得读整份清单
-			out.MoreOnlyCopy++
+		if r.Away {
+			rest = append(rest, r.ID)
 		}
+	}
+	for ids := range slices.Chunk(rest, 500) {
+		n, err := q.CountKeptNotBack(ctx, ids)
+		if err != nil {
+			return out, err
+		}
+		out.MoreOnlyCopy += int(n)
 	}
 	ids, away := make([]string, len(shown)), map[string]bool{}
 	for i, r := range shown {

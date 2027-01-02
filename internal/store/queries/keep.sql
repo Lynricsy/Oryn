@@ -165,6 +165,12 @@ SELECT r.*, CAST(r.restored_to IS NOT NULL AND EXISTS (
     SELECT 1 FROM orbs AS n WHERE n.id = r.restored_to AND n.state <> 'deleted') AS BOOLEAN) AS back
 FROM kept_repos AS r WHERE r.id IN (sqlc.slice('ids'));
 
+-- How many of these copies are not back in an environment that still exists (same test as back in GetKeptReposByID).
+-- restored_to is stored after meta, so every copy that was put back costs a walk over its list: only pass the rows that are away.
+-- name: CountKeptNotBack :one
+SELECT COUNT(*) FROM kept_repos AS r WHERE r.id IN (sqlc.slice('ids')) AND NOT (r.restored_to IS NOT NULL AND EXISTS (
+    SELECT 1 FROM orbs AS n WHERE n.id = r.restored_to AND n.state <> 'deleted'));
+
 -- The threads whose code an environment held: the ones on it now, and the ones that moved away from it.
 -- name: ListKeptOrbThreads :many
 SELECT t.orb_id AS orb_id, t.id FROM threads AS t WHERE t.orb_id IN (sqlc.slice('orbs'))

@@ -16347,7 +16347,7 @@ type KeptCodeList struct {
 	// More 没有列出来的份数
 	More int `json:"more"`
 
-	// MoreOnlyCopy 没有列出来的里面，至多有几份是环境里已经没有的（换环境后放回过的也算在内）
+	// MoreOnlyCopy 没有列出来的里面，有几份是环境里已经没有的
 	MoreOnlyCopy int `json:"moreOnlyCopy"`
 }
 
