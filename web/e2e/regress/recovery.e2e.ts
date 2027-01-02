@@ -15,7 +15,7 @@ interface Probe {
 		to: (id: string, scene: string) => void;
 		go: (id: string) => void;
 	};
-	threads: Map<string, { recovery?: { revision: number } }>;
+	threads: Map<string, { state: string; recovery?: { revision: number } }>;
 }
 
 async function open(page: Page, scene: string): Promise<void> {
@@ -126,7 +126,22 @@ test("停止等待连点两下：只停下，第二下不落到换上来的「�
 }) => {
 	await open(page, "waiting");
 	const sent = await calls(page);
-	await button(page, "停止等待").dblclick();
+	// 第二下掐在按钮刚换成「手动重试」的那一刻
+	await card(page).evaluate((el) => {
+		new MutationObserver((_, seen) => {
+			const swapped = [...el.querySelectorAll("button")].find(
+				(b) => b.textContent === "手动重试",
+			);
+			if (!swapped) return;
+			seen.disconnect();
+			requestAnimationFrame(() => {
+				swapped.click();
+				el.setAttribute("data-second-click", "");
+			});
+		}).observe(el, { childList: true, subtree: true, characterData: true });
+	});
+	await button(page, "停止等待").click();
+	await expect(card(page)).toHaveAttribute("data-second-click", "");
 	await expect(card(page)).toContainText("不等了");
 	await expect(button(page, "手动重试")).toBeVisible();
 	expect(await sent()).toEqual(["stop"]);
@@ -157,30 +172,31 @@ test("换角色：点一个就换成它接着做，只发一次；新内容来�
 	expect(await sent()).toEqual(["role"]);
 });
 
-/** 从接上到写完，逐帧记下失败那一行之前的那一步在屏幕上的位置 */
-async function follow(page: Page): Promise<{ y: number; slack: number }[]> {
-	await page.evaluate(() => {
-		const log: { y: number; slack: number }[] = [];
+/** 从接上到写完（写完后过程收成一行，那一下不归这里管），逐帧记下主人那句话在屏幕上的位置；它上面没有会变高的东西，下面才是失败、卡和新内容 */
+async function follow(page: Page): Promise<number[]> {
+	await page.evaluate((id) => {
+		const log: number[] = [];
+		const { __orynMock: mock } = globalThis as unknown as { __orynMock: Probe };
 		Object.assign(globalThis, { __frames: log });
-		const el = document.querySelector("[data-testid=transcript]");
-		const step = document.querySelector("[data-tool-call-id=toolu_quota_1]");
+		let began = false;
 		const tick = () => {
-			if (!el || !step?.isConnected) return;
-			log.push({
-				y: Math.round(step.getBoundingClientRect().top),
-				slack: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight),
-			});
+			// 行会重新挂载，每帧重新找
+			const mine = [...document.querySelectorAll(".tx-row")].find((row) =>
+				row.textContent?.includes("把重连的等待时间改成越等越久"),
+			);
+			const working = mock.threads.get(id)?.state === "working";
+			began ||= working;
+			if (!mine || (began && !working)) return;
+			log.push(Math.round(mine.getBoundingClientRect().top));
 			requestAnimationFrame(tick);
 		};
 		tick();
-	});
+	}, ID);
 	await go(page);
 	await expect(page.getByText("连上以后从头算。三条都过了。")).toBeVisible();
 	await settled(page);
 	return page.evaluate(
-		() =>
-			(globalThis as unknown as { __frames: { y: number; slack: number }[] })
-				.__frames,
+		() => (globalThis as unknown as { __frames: number[] }).__frames,
 	);
 }
 
@@ -188,7 +204,7 @@ test("贴着底接上：卡撤下那一刻不跳，新内容填满空出的地�
 	page,
 }) => {
 	await open(page, "waiting");
-	const ys = (await follow(page)).map((f) => f.y);
+	const ys = await follow(page);
 	// 只会往上走，任何一帧都没有先掉下来
 	for (let i = 1; i < ys.length; i++)
 		expect((ys[i] as number) - (ys[i - 1] as number)).toBeLessThanOrEqual(1);
@@ -207,7 +223,7 @@ test("翻在上面时接上：正在看的那一行一直不动", async ({ page 
 		)
 		.toBeGreaterThan(100);
 	await settled(page);
-	const ys = (await follow(page)).map((f) => f.y);
+	const ys = await follow(page);
 	expect(new Set(ys).size).toBe(1);
 });
 
@@ -256,12 +272,11 @@ test("状态变过：没停成就照实说；手机上提示停在输入框上�
 	await expect(button(page, "停止等待")).toBeVisible();
 	if (!isMobile) return;
 	const gap = () =>
-		page.evaluate(() => {
+		toast.evaluate((el) => {
 			const tray = document.querySelector(".glass-dock");
-			const layer = document.querySelector("#toast-layer-actions section");
+			if (!tray) return Number.NaN;
 			return (
-				(tray?.getBoundingClientRect().top ?? 0) -
-				(layer?.getBoundingClientRect().bottom ?? 0)
+				tray.getBoundingClientRect().top - el.getBoundingClientRect().bottom
 			);
 		});
 	await expect.poll(gap).toBeGreaterThanOrEqual(4);
@@ -309,10 +324,7 @@ test("拼音选字：组字时按钮换字不打断，选字的回车不发出�
 	await expect(card(page)).toContainText("接着做");
 });
 
-test("往上翻以后页头还写着在等，点了回到那张卡", async ({
-	page,
-	isMobile,
-}) => {
+test("往上翻以后页头还写着在等，点了回到那张卡", async ({ page, isMobile }) => {
 	test.skip(isMobile, "手机页头整块是菜单按钮，只看不点");
 	await open(page, "waiting");
 	await scroller(page).hover();
