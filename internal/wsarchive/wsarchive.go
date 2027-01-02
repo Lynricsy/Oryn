@@ -249,6 +249,19 @@ func (s *Service) Get(ctx context.Context, id string) (db.WorkspaceArchive, erro
 	return a, err
 }
 
+var warnedManifests sync.Map
+
+// WorkspaceOnly 解读摘要查询的格式标志。清单损坏时不展示归档，同一归档在进程内只告警一次。
+func WorkspaceOnly(id string, flag int64) (only, ok bool) {
+	if flag < 0 {
+		if _, warned := warnedManifests.LoadOrStore(id, struct{}{}); !warned {
+			slog.Warn("工作区归档清单不是有效 JSON，已忽略存档信息", "archive", id)
+		}
+		return false, false
+	}
+	return flag == 1, true
+}
+
 // Manifest 解出归档行记下的 manifest。
 func Manifest(a db.WorkspaceArchive) (apigen.WorkspaceArchiveManifest, error) {
 	var m apigen.WorkspaceArchiveManifest

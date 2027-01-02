@@ -880,11 +880,12 @@ func threadWorkspace(ctx context.Context, q *db.Queries, t *db.GetThreadIndexRow
 }
 
 func savedWorkspace(a db.GetThreadArchiveRow) *apigen.ThreadWorkspace {
-	if a.State != archiveStateReady {
+	only, ok := wsarchive.WorkspaceOnly(a.ID, a.WorkspaceOnly)
+	if !ok || a.State != archiveStateReady {
 		return nil
 	}
 	w := &apigen.ThreadWorkspace{State: apigen.ThreadWorkspaceSaved, ArchiveID: a.ID, SavedAt: deref(a.ReadyAt), SizeBytes: a.SizeBytes, ExpiresAt: a.ExpiresAt}
-	if a.WorkspaceOnly != 0 {
+	if only {
 		w.WorkspaceOnly = new(true)
 	}
 	return w
