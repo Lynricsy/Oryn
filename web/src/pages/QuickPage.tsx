@@ -122,7 +122,7 @@ function useChatEscape(): void {
 				e.shiftKey ||
 				e.altKey ||
 				modalHosts().length > 0 ||
-				document.querySelector("[role=menu], [role=listbox], :popover-open")
+				document.querySelector("[role=menu], [role=listbox], [data-floating]")
 			) {
 				cancel();
 				return;
