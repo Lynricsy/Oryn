@@ -134,6 +134,7 @@ import {
 	type ProfileConflict,
 	profileConflictOf,
 } from "../components/desktop/profile-status";
+import { BROWSE } from "../components/layout/useSection";
 import {
 	ChromeLead,
 	ChromeTail,
@@ -602,10 +603,12 @@ export function HomePage(): ReactNode {
 	const markRef = useRef<HTMLSpanElement>(null);
 	useLayoutEffect(() => releaseSplash(markRef.current), []);
 
+	// 手机上点分区过来只是看列表，不弹键盘；停在这里再点「＋」，标记没了，照常聚焦
+	const browsing = useLocation().state?.[BROWSE] === true;
 	useEffect(() => {
 		introPlayed = true;
-		ref.current?.focus();
-	}, []);
+		if (!browsing) ref.current?.focus();
+	}, [browsing]);
 
 	// 别处交给首屏的提示（Artifacts 空态磁贴、把评论发给新线程、系统分享选了「新线程」）：取走后写进输入框（与项目）并聚焦
 	const homeSeed = useUi((s) => s.homeSeed);
