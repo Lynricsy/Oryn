@@ -80,5 +80,12 @@
 	height: 28px;
 }
 .ps[data-land] .nv-row[data-phone] {
+	gap: 8px;
 	height: 44px;
+	padding: 0 12px 0 8px;
+	font-size: 0.875rem;
+}
+.ps[data-land] .nv-row[data-phone] .nv-mark {
+	width: 24px;
+	height: 24px;
 }
