@@ -105,6 +105,15 @@ func TestReportQuotaWait(t *testing.T) {
 
 // 协调者和 Bot 都已记下「不用重派」。即使错过主人操作的事件，重启后也要逐份说清原因。
 func TestReportQuotaOwnerEndsWait(t *testing.T) {
+	testReportQuotaOwnerEndsWait(t, false)
+}
+
+// 还在核实额度时没有恢复时间，也没有进展记录；重启后仍须认出被主人停止的派发。
+func TestReportQuotaOwnerEndsChecking(t *testing.T) {
+	testReportQuotaOwnerEndsWait(t, true)
+}
+
+func testReportQuotaOwnerEndsWait(t *testing.T, checking bool) {
 	for _, tc := range []struct{ reason, want string }{
 		{"owner_stopped", "主人停止了等待"},
 		{"owner_took_over", "主人已接手"},
@@ -120,10 +129,17 @@ func TestReportQuotaOwnerEndsWait(t *testing.T) {
 			failed := tt.Reply("", "error", "PRIVATE")
 			require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), first, second, failed))
 			at := s.c.nowMs() + time.Hour.Milliseconds()
-			s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
-				VALUES (?,'r','s.jsonl',?,'PRIVATE','m','waiting','quota',?,?,?)`, id, failed["id"], s.c.nowMs(), at, at)
-			s.happens(threads.StateError)
-			require.Len(t, s.actions(), 2)
+			if checking {
+				s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at)
+					VALUES (?,'r','s.jsonl',?,'PRIVATE','m','checking','quota_unknown',?,?)`, id, failed["id"], s.c.nowMs(), at)
+				s.happens(threads.StateError)
+				require.Empty(t, s.actions())
+			} else {
+				s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+					VALUES (?,'r','s.jsonl',?,'PRIVATE','m','waiting','quota',?,?,?)`, id, failed["id"], s.c.nowMs(), at, at)
+				s.happens(threads.StateError)
+				require.Len(t, s.actions(), 2)
+			}
 			switch tc.reason {
 			case "owner_stopped":
 				n, err := s.st.Q.StopWaitingRecovery(s.ctx, db.StopWaitingRecoveryParams{ThreadID: id, ID: "r", Revision: 1})
@@ -201,6 +217,40 @@ func TestReportQuotaHistoryNotForReplacement(t *testing.T) {
 	require.NotContains(t, got, "stoppedBy")
 }
 
+func TestReportQuotaCheckingStopNeedsExactFailure(t *testing.T) {
+	for _, tc := range []string{"replacement", "different file", "different turn", "untagged"} {
+		t.Run(tc, func(t *testing.T) {
+			s := newQuotaReports(t)
+			id, gen := s.w.ID, ids.New("rep")
+			file := "s.jsonl"
+			user := tt.User(s.wrote(s.chatA, gen, "same"))
+			failed := tt.Reply("", "error", "same failure")
+			require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), user, failed))
+			switch tc {
+			case "replacement":
+				// 同一毫秒内同一收件方换代，连派发正文和错误都相同。
+				gen = ids.New("rep")
+				require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), tt.User(s.wrote(s.chatA, gen, "same")), tt.Reply("", "error", "same failure")))
+			case "different file":
+				file = "other.jsonl"
+			case "different turn":
+				failed = tt.Reply("", "error", "same failure")
+				require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), tt.User("owner"), failed))
+			case "untagged":
+				s.exec(t, `DELETE FROM tagged_inputs WHERE thread_id=? AND tag=?`, id, gen)
+			}
+			s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since)
+				VALUES (?,'r',?,?,'lab','m','stopped','owner_stopped',?)`, id, file, failed["id"], s.c.nowMs())
+			s.happens(threads.StateError)
+			got := s.one(s.chatA)
+			require.Contains(t, got, "("+gen+")")
+			require.Contains(t, got, `"outcome":"error"`)
+			require.Contains(t, got, "same failure")
+			require.NotContains(t, got, "stoppedBy")
+		})
+	}
+}
+
 // 退回修改期间主人结束等待，不能误报最初的成功，也不能因还在等主人定而扣下。
 func TestReportQuotaOwnerEndsReviewFix(t *testing.T) {
 	s := newQuotaReports(t)
@@ -225,19 +275,36 @@ func TestReportQuotaOwnerEndsReviewFix(t *testing.T) {
 }
 
 func TestReportQuotaWaitNotForQueuedSend(t *testing.T) {
+	testReportQuotaNotForQueuedSend(t, false)
+}
+
+func TestReportQuotaCheckingNotForQueuedSend(t *testing.T) {
+	testReportQuotaNotForQueuedSend(t, true)
+}
+
+func testReportQuotaNotForQueuedSend(t *testing.T, checking bool) {
 	s := newQuotaReports(t)
 	id, gen := s.w.ID, ids.New("rep")
-	s.wrote(s.chatA, ids.New("rep"), "first")
+	first := s.wrote(s.chatA, ids.New("rep"), "first")
 	require.NoError(t, s.st.Q.UpsertThreadReport(s.ctx, db.UpsertThreadReportParams{ThreadID: id, ReportTo: s.chatB.ID, RequestedAt: s.c.nowMs(), Gen: gen}))
 	require.NoError(t, s.st.Q.InsertThreadSend(s.ctx, db.InsertThreadSendParams{ThreadID: id, Key: "snd_b", State: "queued", Frame: []byte(`{"type":"prompt"}`),
 		Attachments: "[]", Tag: gen, Peer: s.chatB.ID, CreatedAt: s.c.nowMs()}))
 	at := s.c.nowMs() + time.Hour.Milliseconds()
-	s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
-		VALUES (?,'r','s.jsonl','first','lab','m','waiting','quota',?,?,?)`, id, s.c.nowMs(), at, at)
-	s.happens(threads.StateError)
-	rows := s.actions()
-	require.Len(t, rows, 1)
-	require.Equal(t, s.chatA.ID, *rows[0].TargetThreadID)
+	if checking {
+		failed := tt.Reply("", "error", "PRIVATE")
+		require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), tt.User(first), failed))
+		s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at)
+			VALUES (?,'r','s.jsonl',?,'lab','m','checking','quota_unknown',?,?)`, id, failed["id"], s.c.nowMs(), at)
+		s.happens(threads.StateError)
+		require.Empty(t, s.actions())
+	} else {
+		s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+			VALUES (?,'r','s.jsonl','first','lab','m','waiting','quota',?,?,?)`, id, s.c.nowMs(), at, at)
+		s.happens(threads.StateError)
+		rows := s.actions()
+		require.Len(t, rows, 1)
+		require.Equal(t, s.chatA.ID, *rows[0].TargetThreadID)
+	}
 	s.exec(t, `UPDATE thread_recoveries SET phase='stopped',reason='owner_stopped',due_at=NULL,resume_at=NULL WHERE thread_id=?`, id)
 	s.c.RecoveryChanged(id)
 	s.c.processReports(s.ctx)

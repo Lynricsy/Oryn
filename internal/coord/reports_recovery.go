@@ -44,8 +44,8 @@ func (s *Service) reportRecovery(ctx context.Context, r db.ThreadReport) (stop *
 	return nil, true
 }
 
-// 主人操作留下的是展示卡，不再有到期时间，也可能没有尝试次数。只认这份派发在本轮
-// 等待期间留下的进展，不能按线程或时间猜：同一个收件方可能在同一毫秒换了派发。
+// 主人操作留下的是展示卡，不再有到期时间，也可能没有尝试次数。核实额度时还没有进展记录，
+// 只能按这份派发的写出记录核对卡上的失败条目，同一个收件方可能在同一毫秒换了派发。
 func (s *Service) reportRecoveryStop(ctx context.Context, r db.ThreadReport, rec db.ThreadRecovery) (*threads.TurnEvent, error) {
 	if rec.Phase != "stopped" || rec.Since < r.RequestedAt || r.ReportedAt != nil && rec.Since > *r.ReportedAt {
 		return nil, nil
@@ -64,12 +64,15 @@ func (s *Service) reportRecoveryStop(ctx context.Context, r db.ThreadReport, rec
 		}
 		return &threads.TurnEvent{ThreadID: r.ThreadID, Status: threads.TurnError, HasText: true, Error: "任务已停下，没能接着做"}, nil
 	}
-	var recorded bool
+	var matched bool
 	err := s.st.ReadDB.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM coord_actions WHERE id='cac_' || substr(?,5)
 		AND actor_thread_id=? AND target_thread_id=? AND ts>=?
-	)`, r.Gen, r.ThreadID, r.ReportTo, rec.Since).Scan(&recorded)
-	if err != nil || !recorded {
+	)`, r.Gen, r.ThreadID, r.ReportTo, rec.Since).Scan(&matched)
+	if err == nil && !matched {
+		matched, err = s.th.RecoveryFailureMatches(ctx, &rec, r.Gen)
+	}
+	if err != nil || !matched {
 		return nil, err
 	}
 	return &threads.TurnEvent{ThreadID: r.ThreadID, Status: threads.TurnAborted, Stop: threads.Stopper{Kind: threads.StoppedByOwner},

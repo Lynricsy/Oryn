@@ -7901,8 +7901,9 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - `GET /api/v1/recovery/login?provider=...`（`listLoginRecoveries`）返回 `[{threadId,id,revision,title}]`，数量取数组长度。只在登录成功处展示。不提醒的卡不在此列。
 - `POST /api/v1/recovery/login`（`decideLoginRecoveries`）传 `{provider,action,items:[{threadId,id,revision}]}`，`continue` 传全部或选中的卡，`dismiss` 关闭这批提示。空列表、重复线程、缺版本返回 400。按请求顺序返回 `[{threadId,status,reason?}]`。每条独立核对：`continued`（已安排，不代表已送到模型）、`dismissed`（已关闭）、`changed/recovery_changed`（旧版本、已接手、已归档或供应商不符，不算出错）、`failed/storage_error`（该条写失败）。`login_dismissed` 仍可从线程原卡用最新版本继续。主人主动继续后为 `login_continue`，重新核额，仍检查预算、父链和工具重放安全性。模拟数据 `oryn.mock.recovery=login_ready`。
 - `Schedule` 和 `ThreadScheduleSummary` 的 `quotaWait` 表示待补的一次性定时，只含 `reason` 与可选的 `resumeAt`，不显示内部下一次复查时间。运行记录 `skipped` 的 `error` 为 `quota_waiting` 或 `quota_stopped: <原因>`（包括 `thread_archived`、`owner_completed`）；未知原因按未跑成展示，不直接显示代码。删除线程照常级联清理。
-- 等待不算完成或出错。派发只在原操作记录补一条 UTC 进展，不开启回合。已记录等待后，主人停下、接手或关闭自动接着做，则回报派发方 `aborted`、`stoppedBy: owner` 和具体原因，不当普通模型失败处理。
-- 确认等待时同一供应商、窗口、额度范围和恢复时刻只提醒一次；超过三分钟仍在查且回合静止时先给中性提示，确认后静默更新同一条。停下另按原因区分。后来加入只改数量和名单。沿用现有开关、静音和在看不提醒规则。已发送的 Telegram 消息在能核实原绑定时原地编辑，不另发一条；没有静默替换能力的外部渠道不补发。加入队列、自动恢复及延后补跑不另提醒。
+- 等待不算完成或出错。派发只在原操作记录补一条 UTC 进展，不开启回合。主人停止等待、接手或关闭自动接着做，向原派发方回报 `aborted`、`stoppedBy: owner` 和具体原因。还在查额度、没写进展时，依据派发标签与原失败条目确认归属，不用时间推测。
+- 确认等待时，同一供应商、窗口、额度范围内恢复时刻相差不超过两分钟的任务只响一次，显示组内最晚时间，不改调度时间。停下还要按原因区分。后来加入静默更新名单、数量和时间。静止超过三分钟仍在查时先给中性提示，确认后改同一条；若是普通模型错误，改回原任务名和普通报错正文，不再带 `recovery`。沿用现有开关、静音和在看不提醒规则。加入队列、自动恢复及延后补跑不另提醒。
+- 外送短句写距发送还剩多久；改 Telegram 原消息时仍从原投递成功时间算，核对绑定，不另发。其他渠道不补发。收起工作区、唤醒失败和控制面的花费上限不冠供应商名称，区别于供应商余额不足。
 - 站内 `Notification.recovery` 为 `{provider,providerName,phase,reason,count,resumeAt?,tasks:[{threadId,title}]}`，`provider` 是发生错误时的供应商标识，`body` 为空。WS `notification` 的 `silentUpdate: true` 只更新原列表项和仍在显示的提示，不增加未读、不重新弹出、不重置倒计时。时间戳为 UTC 毫秒，客户端按当地时间显示。`continue` 是主人明确继续，不等同于允许重放工具的手动 `retry`。
 
 ## 换人查
