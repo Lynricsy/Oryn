@@ -1570,6 +1570,7 @@ type Owner struct {
 	NotifySummaryModel         *string `json:"notifySummaryModel"`
 	NotifySummaryThinkingLevel *string `json:"notifySummaryThinkingLevel"`
 	HealthConsentAt            *int64  `json:"healthConsentAt"`
+	QuotaRecovery              int64   `json:"quotaRecovery"`
 }
 
 type OwnerMemoryChange struct {

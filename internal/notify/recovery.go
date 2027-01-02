@@ -102,8 +102,8 @@ func (s *Service) recoveryMetadata(ctx context.Context, r *db.ThreadRecovery) ap
 
 // 没有登记是普通线程，不能把数据库故障也当成没有登记。
 func currentRecovery(ctx context.Context, q *db.Queries, id string) (db.ThreadRecovery, error) {
-	r, err := q.GetThreadRecovery(ctx, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	r, err := q.GetRecoveryCard(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && r.Reason == "owner_took_over" {
 		return db.ThreadRecovery{}, nil
 	}
 	return r, err
@@ -140,7 +140,7 @@ func (s *Service) recoveryNotice(ctx context.Context, th *apigen.Thread, key tim
 			return "", "", false
 		}
 		switch r.Reason {
-		case "manual_stop", "archived", "login_ready", "login_dismissed":
+		case "manual_stop", "archived", "login_ready", "login_dismissed", "owner_stopped", "disabled":
 			return "", "", false
 		}
 		return stoppedNoticeID(r), s.stoppedBody(ctx, r.Reason), true

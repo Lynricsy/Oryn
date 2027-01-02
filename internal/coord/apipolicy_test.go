@@ -106,6 +106,10 @@ func TestAPIPolicyComplete(t *testing.T) {
 	assert.NotContains(t, allowed, "stopThreadRecovery")
 	assert.NotContains(t, allowed, "listLoginRecoveries")
 	assert.NotContains(t, allowed, "decideLoginRecoveries")
+	assert.NotContains(t, allowed, "selectRecoveryRole")
+	assert.NotContains(t, allowed, "retryThreadRecovery")
+	assert.NotContains(t, allowed, "getQuotaRecoverySettings")
+	assert.NotContains(t, allowed, "putQuotaRecoverySettings")
 	// M42：对外类 write 操作过守门人
 	slices.Sort(reviewed)
 	assert.Equal(t, []string{"createGitHubTrigger", "publishArtifact", "replayGitHubDelivery", "testNotificationChannel",

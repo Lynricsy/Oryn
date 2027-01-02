@@ -78,7 +78,7 @@ func (s *Service) onRecoveryChanged(ctx context.Context, threadID string) {
 }
 
 func threadRecovery(ctx context.Context, q *db.Queries, id string) (db.ThreadRecovery, error) {
-	r, err := q.GetThreadRecovery(ctx, id)
+	r, err := q.GetRecoveryCard(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.ThreadRecovery{}, nil
 	}
@@ -126,7 +126,7 @@ func quotaDecision(ctx context.Context, q *db.Queries, sc db.Schedule, archived 
 		return previous, threads.CodeQuotaWaiting, nil
 	case previous == "":
 		return "", "", nil
-	case recovery.Phase == "stopped":
+	case recovery.Phase == "stopped" && recovery.Reason != "owner_took_over":
 		return previous, recovery.Reason, nil
 	}
 	// 正常恢复和主人接手都会清掉登记；主人刚发的新消息还没做完时，不能抢在结果之前补跑。

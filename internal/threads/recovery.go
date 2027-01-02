@@ -134,7 +134,7 @@ const CodeQuotaWaiting = "quota_waiting"
 
 // StopWaitingRecovery 只撤掉主人眼前还没写出的那一轮，不把旧卡当作对当前回合的停止。
 func (s *Service) StopWaitingRecovery(ctx context.Context, id string, req apigen.StopThreadRecoveryRequest) error {
-	if s.cfg.RecoveryQuota == nil {
+	if !s.RecoveryEnabled() {
 		return ErrNotFound
 	}
 	t, err := s.get(ctx, id)
@@ -177,7 +177,7 @@ func (s *Service) StopWaitingRecovery(ctx context.Context, id string, req apigen
 // 和 web/src/lib/recovery-commands.json 的契约用例一起维护。先判整轮停止；子任务停止不影响主会话。
 func replacesRecovery(typ string) bool {
 	switch typ {
-	case "oryn_select_model", "set_model", "cycle_model", "set_model_role", "apply_model_preset", "clear_model_preset",
+	case "oryn_select_model", "set_model", "cycle_model", "set_model_role", "apply_model_preset", "clear_model_preset", "set_thinking_level", "cycle_thinking_level",
 		"switch_leaf", "navigate_tree", "clear_context", "fresh", "shake_context":
 		return true
 	}
@@ -200,9 +200,13 @@ func (s *Service) admitRecoveryLocked(ctx context.Context, t *thread, p *pending
 	}
 	p.checkRecovery = false
 	if t.archivedAt != nil {
+		// 已归档的卡不再受理任何主动操作。
 		return errf("archived", "thread is archived")
 	}
-	r, err := q.GetThreadRecovery(ctx, t.id)
+	if p.selectRecovery != nil {
+		return s.reserveCardAction(ctx, t.id, p.selectRecovery, apigen.RecoveryChangeRole)
+	}
+	r, err := q.GetRecoveryCard(ctx, t.id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -215,7 +219,10 @@ func (s *Service) admitRecoveryLocked(ctx context.Context, t *thread, p *pending
 		}
 		return nil
 	}
-	if err := s.cancelRecoveryLocked(ctx, t, q); err != nil {
+	if r.Reason == "owner_took_over" {
+		return nil
+	}
+	if err := s.cancelRecoveryLocked(ctx, t, q, false); err != nil {
 		return err
 	}
 	p.tookOver = true
@@ -235,7 +242,7 @@ func (s *Service) stopRecoveryLocked(ctx context.Context, t *thread, typ string,
 	if r.DueAt == nil {
 		return false, nil
 	}
-	if err := s.cancelRecoveryLocked(ctx, t, s.st.Q); err != nil {
+	if err := s.cancelRecoveryLocked(ctx, t, s.st.Q, typ != "abort_and_prompt"); err != nil {
 		return false, err
 	}
 	s.publish(ctx, t.id)
@@ -253,7 +260,7 @@ func (s *Service) stopRecoveryLocked(ctx context.Context, t *thread, typ string,
 
 // 控制面内部推送没有 HTTP 主体；有主体的 REST 调用只向主人返回反代提供的展示文字。
 func (s *Service) showRecovery(ctx context.Context) bool {
-	if s.cfg.RecoveryQuota == nil {
+	if !s.RecoveryEnabled() {
 		return false
 	}
 	p, ok := auth.FromContext(ctx)
@@ -262,10 +269,10 @@ func (s *Service) showRecovery(ctx context.Context) bool {
 
 func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 	// 失败消息可以早于 Core 的内部退避和最终回复。尚未核实的候选不对外发布。
-	if r.Phase == "checking" && r.CheckAt == nil {
+	if r.Reason == "model_error" || r.Phase == "checking" && r.CheckAt == nil {
 		return nil
 	}
-	v := &apigen.ThreadRecovery{ID: r.ID, Revision: r.Revision, Phase: apigen.ThreadRecoveryPhase(r.Phase), Reason: r.Reason,
+	v := &apigen.ThreadRecovery{ID: r.ID, EntryID: r.EntryID, Revision: r.Revision, Phase: apigen.ThreadRecoveryPhase(r.Phase), Reason: r.Reason,
 		Provider: r.Provider, Model: r.Model, Role: r.Role, Since: r.Since, ResumeAt: r.ResumeAt, CheckAt: r.CheckAt,
 		Attempt: int(r.Attempt), MaxAttempts: recoveryLimit, WakeAttempts: int(r.WakeAttempts), WakeReason: r.WakeReason}
 	if r.WindowLabel != nil {
@@ -273,6 +280,12 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 		v.GroupID = new(ids.Hash(fmt.Sprintf("%s\x00%d\x00%s", r.Provider, deref(r.WindowMs), deref(r.WindowScope))))
 	}
 	switch {
+	case r.Reason == "owner_took_over":
+		v.Actions = []apigen.ThreadRecoveryActions{}
+	case r.Reason == "disabled":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryContinue, apigen.RecoveryChangeRole}
+	case r.Reason == "model_switching" || (r.Reason == "model_selected" || r.Reason == "manual_retry" || r.Reason == "manual_continue") && r.SentAt == nil:
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting}
 	case r.SentAt != nil && v.Phase == apigen.RecoveryResuming:
 		v.Actions = []apigen.ThreadRecoveryActions{}
 	case v.Phase == apigen.RecoveryResuming || v.Phase == apigen.RecoveryWaiting && r.Reason == "wake_failed":

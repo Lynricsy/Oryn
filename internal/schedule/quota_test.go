@@ -311,7 +311,7 @@ func TestQuotaWaitingOnceDeleted(t *testing.T) {
 }
 
 func TestQuotaWaitingOnceStopped(t *testing.T) {
-	for _, reason := range []string{"signed_out", "timeout", "attempt_limit", "thread_archived"} {
+	for _, reason := range []string{"signed_out", "timeout", "attempt_limit", "thread_archived", "owner_stopped", "disabled"} {
 		t.Run(reason, func(t *testing.T) {
 			f := newFixture(t)
 			th := f.thread()

@@ -942,8 +942,8 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		}
 		api.Pulls = pulls[t.ID]
 		api.Review = reviews[t.ID]
-		if t.State != StateWorking {
-			api.Recovery = recoveries[t.ID]
+		if r := recoveries[t.ID]; r != nil && (t.State != StateWorking || r.Reason == "owner_took_over") {
+			api.Recovery = r
 		}
 		api.GithubTask = tasks[t.ID]
 		if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok {
@@ -1094,7 +1094,7 @@ func (s *Service) patch(ctx context.Context, id string, p apigen.ThreadPatch, ma
 		}
 	}
 	err = s.st.Tx(ctx, func(q *db.Queries) error {
-		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.cfg.RecoveryQuota != nil {
+		if m.ArchivedAt != nil && row.ArchivedAt == nil && s.RecoveryEnabled() {
 			if err := q.ForgetThreadRecovery(ctx, id); err != nil {
 				return err
 			}

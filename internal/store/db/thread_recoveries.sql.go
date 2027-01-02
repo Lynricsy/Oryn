@@ -9,6 +9,39 @@ import (
 	"context"
 )
 
+const beginRecoveryAction = `-- name: BeginRecoveryAction :execrows
+UPDATE thread_recoveries SET id=?1,revision=revision+1,phase='waiting',reason=?2,since=?3,
+    attempt=0,serial=FALSE,sent_at=NULL,resent_at=NULL,progress='none',wake_attempts=0,wake_reason=NULL,
+    window_ms=NULL,window_scope=NULL,window_label=NULL,resume_at=CASE WHEN ?2='manual_retry' THEN ?3 END,check_at=NULL,due_at=?4
+WHERE thread_id=?5 AND id=?6 AND revision=?7
+`
+
+type BeginRecoveryActionParams struct {
+	NewID    string `json:"newId"`
+	Reason   string `json:"reason"`
+	Now      int64  `json:"now"`
+	Deadline *int64 `json:"deadline"`
+	ThreadID string `json:"threadId"`
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+}
+
+func (q *Queries) BeginRecoveryAction(ctx context.Context, arg BeginRecoveryActionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, beginRecoveryAction,
+		arg.NewID,
+		arg.Reason,
+		arg.Now,
+		arg.Deadline,
+		arg.ThreadID,
+		arg.ID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const cancelOrbRecoveries = `-- name: CancelOrbRecoveries :exec
 DELETE FROM thread_recoveries WHERE thread_id IN (SELECT id FROM threads WHERE orb_id=?1) AND due_at IS NOT NULL
 `
@@ -90,11 +123,12 @@ func (q *Queries) ClassifyThreadRecovery(ctx context.Context, arg ClassifyThread
 }
 
 const continueLoginRecovery = `-- name: ContinueLoginRecovery :execrows
-UPDATE thread_recoveries SET revision=revision+1,phase='waiting',reason='login_continue',
-    since=?1,due_at=?1,check_at=?1,resume_at=NULL,
+UPDATE thread_recoveries SET revision=revision+1,phase='waiting',
+    reason=CASE WHEN reason='disabled' THEN 'manual_continue' ELSE 'login_continue' END,
+    since=?1,due_at=?1,check_at=?1,resume_at=CASE WHEN reason='disabled' THEN ?1 END,
     attempt=0,serial=FALSE,wake_attempts=0,wake_reason=NULL,progress='none'
 WHERE provider=?2 AND thread_recoveries.id=?3 AND thread_id=?4 AND revision=?5 AND sent_at IS NULL
-  AND phase='stopped' AND reason IN ('login_ready','login_dismissed')
+  AND phase='stopped' AND reason IN ('login_ready','login_dismissed','disabled')
   AND EXISTS (SELECT 1 FROM threads t WHERE t.id=thread_id AND t.archived_at IS NULL AND t.kind='work')
 `
 
@@ -125,7 +159,7 @@ SELECT count(*) FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
 WHERE h.phase='stopped' AND h.provider=?1 AND coalesce(h.window_ms,0)=CAST(?2 AS INTEGER)
   AND coalesce(h.window_scope,'')=CAST(?3 AS TEXT) AND h.resume_at IS ?4
   AND (h.resume_at IS NOT NULL OR (h.since>=CAST(?5 AS INTEGER) AND h.since<CAST(?6 AS INTEGER)))
-  AND h.reason NOT IN ('manual_stop','archived','login_ready','login_dismissed','model_error')
+  AND h.reason NOT IN ('manual_stop','archived','login_ready','login_dismissed','model_error','owner_stopped','owner_took_over','disabled')
   AND t.muted=0 AND t.hidden=0 AND t.archived_at IS NULL AND t.state IN ('idle','error')
 `
 
@@ -177,13 +211,34 @@ func (q *Queries) DeferThreadRecovery(ctx context.Context, arg DeferThreadRecove
 	return result.RowsAffected()
 }
 
-const discardDisabledRecoveries = `-- name: DiscardDisabledRecoveries :exec
-DELETE FROM thread_recoveries
+const disablePendingRecoveries = `-- name: DisablePendingRecoveries :many
+UPDATE thread_recoveries SET revision=revision+1,phase='stopped',reason='disabled',
+    due_at=NULL,check_at=NULL,resume_at=NULL,wake_reason=NULL
+WHERE due_at IS NOT NULL AND sent_at IS NULL
+RETURNING thread_id
 `
 
-func (q *Queries) DiscardDisabledRecoveries(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, discardDisabledRecoveries)
-	return err
+func (q *Queries) DisablePendingRecoveries(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, disablePendingRecoveries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const dismissLoginRecovery = `-- name: DismissLoginRecovery :execrows
@@ -234,8 +289,44 @@ func (q *Queries) ForgetThreadRecovery(ctx context.Context, threadID string) err
 	return err
 }
 
-const getThreadRecovery = `-- name: GetThreadRecovery :one
+const getRecoveryCard = `-- name: GetRecoveryCard :one
 SELECT thread_id, id, revision, file, entry_id, provider, model, role, phase, reason, since, window_label, window_ms, window_scope, resume_at, check_at, due_at, attempt, sent_at, resent_at, progress, serial, wake_attempts, wake_reason FROM thread_recoveries WHERE thread_id = ?
+`
+
+func (q *Queries) GetRecoveryCard(ctx context.Context, threadID string) (ThreadRecovery, error) {
+	row := q.db.QueryRowContext(ctx, getRecoveryCard, threadID)
+	var i ThreadRecovery
+	err := row.Scan(
+		&i.ThreadID,
+		&i.ID,
+		&i.Revision,
+		&i.File,
+		&i.EntryID,
+		&i.Provider,
+		&i.Model,
+		&i.Role,
+		&i.Phase,
+		&i.Reason,
+		&i.Since,
+		&i.WindowLabel,
+		&i.WindowMs,
+		&i.WindowScope,
+		&i.ResumeAt,
+		&i.CheckAt,
+		&i.DueAt,
+		&i.Attempt,
+		&i.SentAt,
+		&i.ResentAt,
+		&i.Progress,
+		&i.Serial,
+		&i.WakeAttempts,
+		&i.WakeReason,
+	)
+	return i, err
+}
+
+const getThreadRecovery = `-- name: GetThreadRecovery :one
+SELECT thread_id, id, revision, file, entry_id, provider, model, role, phase, reason, since, window_label, window_ms, window_scope, resume_at, check_at, due_at, attempt, sent_at, resent_at, progress, serial, wake_attempts, wake_reason FROM thread_recoveries WHERE thread_id = ? AND reason NOT IN ('owner_stopped','owner_took_over','disabled')
 `
 
 func (q *Queries) GetThreadRecovery(ctx context.Context, threadID string) (ThreadRecovery, error) {
@@ -268,6 +359,28 @@ func (q *Queries) GetThreadRecovery(ctx context.Context, threadID string) (Threa
 		&i.WakeReason,
 	)
 	return i, err
+}
+
+const hasDueRecoveries = `-- name: HasDueRecoveries :one
+SELECT EXISTS(SELECT 1 FROM thread_recoveries WHERE due_at IS NOT NULL)
+`
+
+func (q *Queries) HasDueRecoveries(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasDueRecoveries)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasRecoveryCards = `-- name: HasRecoveryCards :one
+SELECT EXISTS(SELECT 1 FROM thread_recoveries)
+`
+
+func (q *Queries) HasRecoveryCards(ctx context.Context) (bool, error) {
+	row := q.db.QueryRowContext(ctx, hasRecoveryCards)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listDueThreadRecoveries = `-- name: ListDueThreadRecoveries :many
@@ -431,6 +544,36 @@ func (q *Queries) MarkRecoveryAnswered(ctx context.Context, threadID string) err
 	return err
 }
 
+const markRecoveryHistory = `-- name: MarkRecoveryHistory :execrows
+UPDATE thread_recoveries SET phase='stopped',reason=?1,revision=revision+1,
+    check_at=NULL,due_at=NULL,resume_at=NULL,wake_reason=NULL,sent_at=NULL,resent_at=NULL
+WHERE thread_id=?2 AND reason NOT IN ('model_error','owner_took_over')
+`
+
+type MarkRecoveryHistoryParams struct {
+	Reason   string `json:"reason"`
+	ThreadID string `json:"threadId"`
+}
+
+func (q *Queries) MarkRecoveryHistory(ctx context.Context, arg MarkRecoveryHistoryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markRecoveryHistory, arg.Reason, arg.ThreadID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const ownerQuotaRecovery = `-- name: OwnerQuotaRecovery :one
+SELECT quota_recovery FROM owner WHERE id=1
+`
+
+func (q *Queries) OwnerQuotaRecovery(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, ownerQuotaRecovery)
+	var quota_recovery int64
+	err := row.Scan(&quota_recovery)
+	return quota_recovery, err
+}
+
 const recordRecoverySend = `-- name: RecordRecoverySend :execrows
 UPDATE thread_recoveries SET revision=revision+1,due_at=?1,
     attempt=attempt+(sent_at IS NULL), resent_at=CASE WHEN sent_at IS NOT NULL THEN CAST(?2 AS INTEGER) END,
@@ -545,6 +688,36 @@ func (q *Queries) RegisterThreadRecovery(ctx context.Context, arg RegisterThread
 	return result.RowsAffected()
 }
 
+const resumeSelectedModel = `-- name: ResumeSelectedModel :execrows
+UPDATE thread_recoveries SET revision=revision+1,phase='waiting',reason='model_selected',
+    provider=?1,model=?2,role=?3,due_at=?4,resume_at=?4
+WHERE thread_id=?5 AND id=?6 AND reason='model_switching' AND due_at IS NOT NULL
+`
+
+type ResumeSelectedModelParams struct {
+	Provider string  `json:"provider"`
+	Model    string  `json:"model"`
+	Role     *string `json:"role"`
+	Now      *int64  `json:"now"`
+	ThreadID string  `json:"threadId"`
+	ID       string  `json:"id"`
+}
+
+func (q *Queries) ResumeSelectedModel(ctx context.Context, arg ResumeSelectedModelParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resumeSelectedModel,
+		arg.Provider,
+		arg.Model,
+		arg.Role,
+		arg.Now,
+		arg.ThreadID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const runningRecoveries = `-- name: RunningRecoveries :one
 SELECT count(*) AS active, count(CASE WHEN progress='answered' THEN 1 END) AS answered,
     count(CASE WHEN serial THEN 1 END) AS single_file
@@ -570,13 +743,25 @@ func (q *Queries) RunningRecoveries(ctx context.Context, arg RunningRecoveriesPa
 	return i, err
 }
 
+const setOwnerQuotaRecovery = `-- name: SetOwnerQuotaRecovery :execrows
+UPDATE owner SET quota_recovery=?1 WHERE id=1
+`
+
+func (q *Queries) SetOwnerQuotaRecovery(ctx context.Context, quotaRecovery int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setOwnerQuotaRecovery, quotaRecovery)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const signalRecoveryCredentials = `-- name: SignalRecoveryCredentials :many
 UPDATE thread_recoveries SET revision=revision+1,
     reason=CASE WHEN phase='stopped' THEN 'login_ready' ELSE CAST(?1 AS TEXT) END,
     due_at=CASE WHEN phase<>'stopped' THEN CAST(?2 AS INTEGER) END,
     check_at=CASE WHEN phase<>'stopped' THEN CAST(?2 AS INTEGER) END,
     phase=CASE WHEN phase='queued' THEN 'waiting' ELSE phase END
-WHERE provider=?3 AND sent_at IS NULL AND (
+WHERE provider=?3 AND sent_at IS NULL AND reason NOT IN ('model_switching','model_selected','manual_retry') AND (
     (phase IN ('waiting','queued','checking') AND due_at IS NOT NULL) OR
     (CAST(?4 AS BOOLEAN) AND phase='stopped' AND reason='signed_out'))
     AND EXISTS (SELECT 1 FROM threads t WHERE t.id=thread_id AND t.archived_at IS NULL AND t.kind='work')
@@ -696,7 +881,8 @@ func (q *Queries) StopThreadRecovery(ctx context.Context, arg StopThreadRecovery
 }
 
 const stopWaitingRecovery = `-- name: StopWaitingRecovery :execrows
-DELETE FROM thread_recoveries
+UPDATE thread_recoveries SET phase='stopped',reason='owner_stopped',revision=revision+1,
+    due_at=NULL,check_at=NULL,resume_at=NULL,wake_reason=NULL
 WHERE thread_id=?1 AND id=?2 AND revision=?3 AND due_at IS NOT NULL AND sent_at IS NULL
 `
 

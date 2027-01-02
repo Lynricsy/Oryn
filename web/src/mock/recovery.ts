@@ -3,7 +3,7 @@
  * 换角色、手动重试、登录后继续都真的接着写一段；`__orynMock.recovery.to(线程, 情况)` 可以当场换到另一种（到点、停下）。
  */
 import type { Thread } from "../api/client";
-import { OWNER_TOOK_OVER, type Recovery, turnHeld } from "../lib/recovery";
+import type { Recovery } from "../lib/recovery";
 import { assistant } from "./fixtures";
 
 const MIN = 60_000;
@@ -62,7 +62,7 @@ const SCENES: Record<string, (now: number) => Draft> = {
 		reason: "quota",
 		actions: ["stop_waiting"],
 	}),
-	sent: () => ({ phase: "resuming", reason: "quota", actions: [] }),
+	resuming: () => ({ phase: "resuming", reason: "quota", actions: [] }),
 	signed_out: () => ({
 		phase: "stopped",
 		reason: "signed_out",
@@ -118,9 +118,19 @@ const SCENES: Record<string, (now: number) => Draft> = {
 		reason: "owner_stopped",
 		actions: AGAIN,
 	}),
-	model_error: () => ({
+	disabled: () => ({
 		phase: "stopped",
-		reason: "model_error",
+		reason: "disabled",
+		actions: ["continue", "change_role"],
+	}),
+	model_unavailable: () => ({
+		phase: "stopped",
+		reason: "model_unavailable",
+		actions: AGAIN,
+	}),
+	model_start_failed: () => ({
+		phase: "stopped",
+		reason: "model_start_failed",
 		actions: AGAIN,
 	}),
 };
@@ -149,10 +159,10 @@ export class RecoveryDemo {
 	}
 
 	static knows(scene: string | null | undefined): scene is string {
-		return !!scene && Object.hasOwn(SCENES, scene);
+		return !!scene && (scene === "model_error" || Object.hasOwn(SCENES, scene));
 	}
 
-	/** 先补上失败的那一轮，再登记。 */
+	/** 先补上失败的那一轮，再登记。普通模型报错（`model_error`）没有登记。 */
 	start(id: string, scene: string): void {
 		const thread = this.host.thread(id);
 		if (!thread) return;
@@ -228,7 +238,7 @@ export class RecoveryDemo {
 		const now = Date.now();
 		this.host.upsert({
 			...thread,
-			state: "error",
+			state: scene === "resuming" ? "working" : "error",
 			recovery: {
 				id: was?.id ?? `rec_demo_${++this.rounds}`,
 				revision: (was?.revision ?? 0) + 1,
@@ -242,23 +252,6 @@ export class RecoveryDemo {
 				wakeAttempts: 0,
 				...make(now),
 				...patch,
-			},
-		});
-	}
-
-	/** 主人自己又发了一条：登记留着给人看，不再等。 */
-	takeOver(id: string): void {
-		const thread = this.host.thread(id);
-		if (!turnHeld(thread?.recovery) || !thread) return;
-		this.host.upsert({
-			...thread,
-			recovery: {
-				...thread.recovery,
-				id: thread.recovery.id,
-				revision: thread.recovery.revision + 1,
-				phase: "stopped",
-				reason: OWNER_TOOK_OVER,
-				actions: [],
 			},
 		});
 	}

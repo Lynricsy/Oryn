@@ -39,7 +39,7 @@ func (f *fixture) recovery(id, phase, reason string) db.ThreadRecovery {
 	n, err := f.st.Q.RegisterThreadRecovery(f.ctx, p)
 	require.NoError(f.t, err)
 	require.EqualValues(f.t, 1, n)
-	r, err := f.st.Q.GetThreadRecovery(f.ctx, id)
+	r, err := f.st.Q.GetRecoveryCard(f.ctx, id)
 	require.NoError(f.t, err)
 	return r
 }
@@ -257,7 +257,7 @@ func TestRecoveryChangedFilters(t *testing.T) {
 	id := f.thread("需接管")
 	f.recovery(id, "waiting", "quota")
 	f.changed(id)
-	for _, reason := range []string{"manual_stop", "login_ready", "login_dismissed"} {
+	for _, reason := range []string{"manual_stop", "login_ready", "login_dismissed", "owner_stopped", "disabled"} {
 		f.recovery(id, "stopped", reason)
 		f.changed(id)
 		f.fail(id)

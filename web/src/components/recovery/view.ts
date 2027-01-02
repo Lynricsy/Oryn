@@ -107,6 +107,14 @@ const STOPPED_AT_ONCE: Record<string, true> = {
 	balance: true,
 };
 
+/** 主人让它马上接着做的几种，还没发给模型时也不说「还要等」 */
+const BY_OWNER: Record<string, true> = {
+	model_switching: true,
+	model_selected: true,
+	manual_retry: true,
+	manual_continue: true,
+};
+
 function waiting(
 	r: Recovery,
 	now: number,
@@ -119,13 +127,19 @@ function waiting(
 	const named = { when, pad: when && /^\d/.test(when) ? " " : "" };
 	const base = { group: "wait" as const, tag: t("recovery.tag.waiting") };
 	const held = { left: "change_role" as const, leftHeld: true };
-	if (r.phase === "resuming")
+	// 换了角色、手动重试、主动继续：不等额度，马上开工
+	const started = BY_OWNER[r.reason] === true;
+	if (r.phase === "resuming" || started)
 		return {
 			...base,
 			group: "wake",
-			tag: t("recovery.tag.waking"),
+			tag: t(
+				r.reason === "model_switching"
+					? "recovery.tag.switching"
+					: "recovery.tag.waking",
+			),
 			title: t("recovery.title.resuming"),
-			sub: t("recovery.sub.back"),
+			sub: started ? undefined : t("recovery.sub.back"),
 			...held,
 			right: "stop_waiting",
 			// 已经发给模型的停不掉等待，要停用输入框上的停止
@@ -228,6 +242,31 @@ function stopped(
 				tag: t("recovery.tag.signedIn", { name }),
 				ready: true,
 			};
+		// 主人关掉了自动接着做：不会自己开工，点「继续」才做
+		case "disabled":
+			return {
+				...base,
+				title: t("recovery.title.signedIn"),
+				tag: t("recovery.tag.disabled"),
+			};
+		case "model_unavailable":
+			return {
+				...base,
+				title: t("recovery.title.noModel"),
+				tag: t("recovery.tag.notSwitched"),
+			};
+		case "model_switch_failed":
+			return {
+				...base,
+				title: t("recovery.title.switchFailed"),
+				tag: t("recovery.tag.notSwitched"),
+			};
+		case "model_start_failed":
+			return {
+				...base,
+				title: t("recovery.title.startFailed"),
+				tag: t("recovery.tag.switched"),
+			};
 		case "weekly":
 		case "too_late":
 			return r.resumeAt === undefined
@@ -321,6 +360,11 @@ export function blockedText(r: Recovery, t: TFunction): string | undefined {
 	switch (r.reason) {
 		case "login_ready":
 		case "login_dismissed":
+		// 关着开关时不知道额度还在不在、没换成时毛病不在额度：不拦着选
+		case "disabled":
+		case "model_unavailable":
+		case "model_switch_failed":
+		case "model_start_failed":
 			return undefined;
 		case "signed_out":
 			return t("recovery.fail.signedOut", { name: signInName(r.provider) });

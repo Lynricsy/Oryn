@@ -251,9 +251,11 @@ func (s *Service) threadAPI(ctx context.Context, t *db.GetThreadIndexRow) (apige
 	out := threadSummary((*db.ListThreadSummariesRow)(t), labels)
 	out.PortalURLTemplate = s.portalTemplate(t.ID)
 	out.Error = s.threadError(ctx, t.ID, t.State, t.OrbID, map[string]*apigen.ThreadError{})
-	if t.State != StateWorking && s.showRecovery(ctx) {
-		if r, err := q.GetThreadRecovery(ctx, t.ID); err == nil {
-			out.Recovery = recoverySummary(r)
+	if s.showRecovery(ctx) {
+		if r, err := q.GetRecoveryCard(ctx, t.ID); err == nil {
+			if t.State != StateWorking || r.Reason == "owner_took_over" {
+				out.Recovery = recoverySummary(r)
+			}
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return apigen.Thread{}, err
 		}

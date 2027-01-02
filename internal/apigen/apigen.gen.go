@@ -23999,6 +23999,11 @@ type PutProjectLinkRequest struct {
 	Reverse *bool `json:"reverse,omitempty"`
 }
 
+// QuotaRecoverySettings defines model for QuotaRecoverySettings.
+type QuotaRecoverySettings struct {
+	Enabled bool `json:"enabled"`
+}
+
 // QuotaState defines model for QuotaState.
 type QuotaState string
 
@@ -24149,6 +24154,15 @@ type RecoveryNotice struct {
 
 	// ResumeAt UTC 毫秒时间戳
 	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
+}
+
+// RecoveryRoleRequest role 与 provider + modelId 二选一
+type RecoveryRoleRequest struct {
+	ID       string  `json:"id"`
+	ModelID  *string `json:"modelId,omitempty"`
+	Provider *string `json:"provider,omitempty"`
+	Revision int64   `json:"revision"`
+	Role     *string `json:"role,omitempty"`
 }
 
 // RelayQuota defines model for RelayQuota.
@@ -26826,6 +26840,9 @@ type ThreadRecovery struct {
 
 	// CheckAt UTC 毫秒时间戳
 	CheckAt *TimestampMs `json:"checkAt,omitempty"`
+
+	// EntryID 原失败消息在主会话里的条目标识
+	EntryID string `json:"entryId"`
 
 	// GroupID 同一份额度的分组标识，不是账号名
 	GroupID     *string             `json:"groupId,omitempty"`
@@ -31900,6 +31917,9 @@ type PutLanguageSettingsJSONRequestBody = LanguageSettings
 // PutNotificationSummarySettingsJSONRequestBody defines body for PutNotificationSummarySettings for application/json ContentType.
 type PutNotificationSummarySettingsJSONRequestBody = NotificationSummarySettings
 
+// PutQuotaRecoverySettingsJSONRequestBody defines body for PutQuotaRecoverySettings for application/json ContentType.
+type PutQuotaRecoverySettingsJSONRequestBody = QuotaRecoverySettings
+
 // PutRoleIdentityJSONRequestBody defines body for PutRoleIdentity for application/json ContentType.
 type PutRoleIdentityJSONRequestBody = RoleIdentityInput
 
@@ -31989,6 +32009,12 @@ type MountThreadLinkedRepoJSONRequestBody = MountLinkedRepoRequest
 
 // PostThreadMessageJSONRequestBody defines body for PostThreadMessage for application/json ContentType.
 type PostThreadMessageJSONRequestBody = PostThreadMessageRequest
+
+// RetryThreadRecoveryJSONRequestBody defines body for RetryThreadRecovery for application/json ContentType.
+type RetryThreadRecoveryJSONRequestBody = StopThreadRecoveryRequest
+
+// SelectRecoveryRoleJSONRequestBody defines body for SelectRecoveryRole for application/json ContentType.
+type SelectRecoveryRoleJSONRequestBody = RecoveryRoleRequest
 
 // StopThreadRecoveryJSONRequestBody defines body for StopThreadRecovery for application/json ContentType.
 type StopThreadRecoveryJSONRequestBody = StopThreadRecoveryRequest
@@ -37347,6 +37373,12 @@ type ServerInterface interface {
 	// PutNotificationSummarySettings 设置通知摘要（整体替换）
 	// (PUT /api/v1/settings/notification-summary)
 	PutNotificationSummarySettings(w http.ResponseWriter, r *http.Request)
+	// GetQuotaRecoverySettings 额度恢复后是否自动接着做（全局，默认关）
+	// (GET /api/v1/settings/quota-recovery)
+	GetQuotaRecoverySettings(w http.ResponseWriter, r *http.Request)
+	// PutQuotaRecoverySettings 仅主人可改。关掉会停下未发出的等待，再开不自动恢复旧任务
+	// (PUT /api/v1/settings/quota-recovery)
+	PutQuotaRecoverySettings(w http.ResponseWriter, r *http.Request)
 	// ListRoleIdentities omp role 的身份与头像（已知 role + 只剩头像的遗留项）
 	// (GET /api/v1/settings/role-identities)
 	ListRoleIdentities(w http.ResponseWriter, r *http.Request)
@@ -37644,6 +37676,12 @@ type ServerInterface interface {
 	// GetThreadOutline 一个线程里主人的每一次提问
 	// (GET /api/v1/threads/{id}/outline)
 	GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// RetryThreadRecovery 主人按眼前这一代手动重试，可能重放工具，须先确认
+	// (POST /api/v1/threads/{id}/recovery/retry)
+	RetryThreadRecovery(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
+	// SelectRecoveryRole 仅从这张卡换角色或模型，确认成功后立即安排这一轮
+	// (POST /api/v1/threads/{id}/recovery/role)
+	SelectRecoveryRole(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
 	// StopThreadRecovery 停止这一次额度等待，不唤醒环境或中断已经发出的回合
 	// (POST /api/v1/threads/{id}/recovery/stop)
 	StopThreadRecovery(w http.ResponseWriter, r *http.Request, id ThreadIDPath)
@@ -41262,6 +41300,18 @@ func (_ Unimplemented) PutNotificationSummarySettings(w http.ResponseWriter, r *
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetQuotaRecoverySettings 额度恢复后是否自动接着做（全局，默认关）
+// (GET /api/v1/settings/quota-recovery)
+func (_ Unimplemented) GetQuotaRecoverySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutQuotaRecoverySettings 仅主人可改。关掉会停下未发出的等待，再开不自动恢复旧任务
+// (PUT /api/v1/settings/quota-recovery)
+func (_ Unimplemented) PutQuotaRecoverySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListRoleIdentities omp role 的身份与头像（已知 role + 只剩头像的遗留项）
 // (GET /api/v1/settings/role-identities)
 func (_ Unimplemented) ListRoleIdentities(w http.ResponseWriter, r *http.Request) {
@@ -41853,6 +41903,18 @@ func (_ Unimplemented) PostThreadMessage(w http.ResponseWriter, r *http.Request,
 // GetThreadOutline 一个线程里主人的每一次提问
 // (GET /api/v1/threads/{id}/outline)
 func (_ Unimplemented) GetThreadOutline(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RetryThreadRecovery 主人按眼前这一代手动重试，可能重放工具，须先确认
+// (POST /api/v1/threads/{id}/recovery/retry)
+func (_ Unimplemented) RetryThreadRecovery(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SelectRecoveryRole 仅从这张卡换角色或模型，确认成功后立即安排这一轮
+// (POST /api/v1/threads/{id}/recovery/role)
+func (_ Unimplemented) SelectRecoveryRole(w http.ResponseWriter, r *http.Request, id ThreadIDPath) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -59156,6 +59218,34 @@ func (siw *ServerInterfaceWrapper) PutNotificationSummarySettings(w http.Respons
 	handler.ServeHTTP(w, r)
 }
 
+// GetQuotaRecoverySettings operation middleware
+func (siw *ServerInterfaceWrapper) GetQuotaRecoverySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetQuotaRecoverySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutQuotaRecoverySettings operation middleware
+func (siw *ServerInterfaceWrapper) PutQuotaRecoverySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutQuotaRecoverySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRoleIdentities operation middleware
 func (siw *ServerInterfaceWrapper) ListRoleIdentities(w http.ResponseWriter, r *http.Request) {
 
@@ -63194,6 +63284,58 @@ func (siw *ServerInterfaceWrapper) GetThreadOutline(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// RetryThreadRecovery operation middleware
+func (siw *ServerInterfaceWrapper) RetryThreadRecovery(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryThreadRecovery(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SelectRecoveryRole operation middleware
+func (siw *ServerInterfaceWrapper) SelectRecoveryRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ThreadIDPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SelectRecoveryRole(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StopThreadRecovery operation middleware
 func (siw *ServerInterfaceWrapper) StopThreadRecovery(w http.ResponseWriter, r *http.Request) {
 
@@ -64724,6 +64866,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/api/v1/recovery/login", wrapper.DecideLoginRecoveries)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/recovery/role", wrapper.SelectRecoveryRole)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/threads/{id}/recovery/retry", wrapper.RetryThreadRecovery)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/recovery/stop", wrapper.StopThreadRecovery)
 	})
 	r.Group(func(r chi.Router) {
@@ -65295,6 +65443,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/settings/notification-summary", wrapper.PutNotificationSummarySettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/settings/quota-recovery", wrapper.GetQuotaRecoverySettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/settings/quota-recovery", wrapper.PutQuotaRecoverySettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/settings/agent-auto-resume", wrapper.GetAgentAutoResumeSettings)

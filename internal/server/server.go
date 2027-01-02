@@ -431,15 +431,13 @@ func (s *Server) init(ctx context.Context) error {
 		}
 	}}, s.Store)
 	s.Threads.SetLinks(s.Links)
-	if s.Threads.RecoveryEnabled() {
-		if s.ProviderLogins != nil {
-			s.ProviderLogins.OnCredentials(s.Threads.RecoveryCredentials)
-		}
-		s.Vault.AfterPut = func(name string) {
-			if provider, ok := strings.CutPrefix(name, "omp/models/"); ok {
-				if provider, ok = strings.CutSuffix(provider, "/apiKey"); ok {
-					s.Threads.RecoveryCredentials(provider, true, false)
-				}
+	if s.ProviderLogins != nil {
+		s.ProviderLogins.OnCredentials(s.Threads.RecoveryCredentials)
+	}
+	s.Vault.AfterPut = func(name string) {
+		if provider, ok := strings.CutPrefix(name, "omp/models/"); ok {
+			if provider, ok = strings.CutSuffix(provider, "/apiKey"); ok {
+				s.Threads.RecoveryCredentials(provider, true, false)
 			}
 		}
 	}
@@ -1189,7 +1187,10 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.ProviderLogins = s.ProviderLogins
 	s.API.RelayQuotas = s.RelayQuotas
 	s.API.Quota = quota.New(s.quotaSources())
-	// 调度只跟随线程服务的 RecoveryQuota；未启用时清掉之前遗留的意图，不能在将来开通时复活。
+	// 模型目录、登录和反代都已就绪。用同一额度服务，根据主人显式设置决定是否自动登记。
+	if err := s.Threads.ConfigureRecovery(ctx, s.API.Quota); err != nil {
+		return err
+	}
 	if err := s.Threads.StartRecovery(ctx, s.Stats.Budget); err != nil {
 		return err
 	}

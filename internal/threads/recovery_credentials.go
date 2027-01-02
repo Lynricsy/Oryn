@@ -84,6 +84,9 @@ func (s *Service) DecideLoginRecoveries(ctx context.Context, in apigen.LoginReco
 		}
 	}
 	s.publishRecoveries(changed)
+	if len(changed) > 0 && in.Action == apigen.LoginRecoveryContinue {
+		s.signalRecovery()
+	}
 	return out, nil
 }
 
@@ -93,7 +96,7 @@ func (w *recoveryWorker) checkCredentials(ctx context.Context, r db.ThreadRecove
 	fresh := w.changedQuota
 	if fresh == nil {
 		read, cancel := context.WithTimeout(ctx, 15*time.Second)
-		fresh = w.s.cfg.RecoveryQuota.AfterCredentialChange(read, r.Provider)
+		fresh = w.s.recoverySource().AfterCredentialChange(read, r.Provider)
 		cancel()
 		if w.readings != nil {
 			w.changedQuota = fresh

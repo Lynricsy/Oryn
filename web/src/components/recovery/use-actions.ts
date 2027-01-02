@@ -121,6 +121,8 @@ export function useRecoveryActions(
 				} catch (e) {
 					if (codeOf(e) === "model_unavailable")
 						fail(t("recovery.toast.noModel", { name }));
+					else if (codeOf(e) === "model_switch_failed")
+						fail(t("recovery.toast.switchFailed", { name }));
 					// 角色已经换了，卡照控制面送来的停下状态画；这里只说没接着做成
 					else if (codeOf(e) === "model_start_failed")
 						fail(t("recovery.toast.notStarted", { name }));
