@@ -209,6 +209,26 @@ test("键盘：答完焦点到「撤回」，回车撤回后回到选过的那�
 	await expect(options(card).last()).toBeFocused();
 });
 
+/**
+ * 从此刻起这张卡有几次变成「已作答」。那个样子停不到一秒就收走，慢机器上点一下可能比它还久：出现的那一刻就记下，
+ * 不等事后去看。
+ */
+async function countSettled(card: Locator) {
+	const seen = await card.evaluateHandle((e) => {
+		const seen = { times: 0 };
+		let on = false;
+		const look = () => {
+			const now = e.querySelector("[data-ask-settled]") !== null;
+			if (now && !on) seen.times++;
+			on = now;
+		};
+		look();
+		new MutationObserver(look).observe(e, { childList: true, subtree: true });
+		return seen;
+	});
+	return () => seen.evaluate((s) => s.times);
+}
+
 /** 撤回后紧接着的第二下：落在换回来的「不用答了」上也不算。 */
 async function undoTwice(page: Page, card: Locator, by: "pointer" | "enter") {
 	const decline = card.getByRole("button", { name: "不用答了" });
@@ -221,6 +241,7 @@ async function undoTwice(page: Page, card: Locator, by: "pointer" | "enter") {
 	const go = await stopClock(page, "gone");
 	await undo(card).click();
 	await expect(undo(card)).toHaveCount(0);
+	const settled = await countSettled(card);
 	if (by === "enter") {
 		await decline.focus();
 		await page.keyboard.press("Enter");
@@ -229,13 +250,14 @@ async function undoTwice(page: Page, card: Locator, by: "pointer" | "enter") {
 	else await page.mouse.click(at.x, at.y);
 	await page.waitForTimeout(600);
 	// 没送出去：还是原来那张，能接着答
-	await expect(card.locator("[data-ask-settled]")).toHaveCount(0);
+	expect(await settled()).toBe(0);
 	await expect(options(card).first()).toHaveAttribute("data-ask-picked", "");
-	// 缓过来以后照常能点
+	// 缓过来以后照常能点：答成了一次，卡也收走
 	await go();
 	await ripe(page);
 	await decline.click();
-	await expect(card.locator("[data-ask-settled]")).toHaveCount(1);
+	await expect(card).toHaveCount(0);
+	expect(await settled()).toBe(1);
 }
 
 for (const by of ["pointer", "enter"] as const) {

@@ -342,9 +342,24 @@ test("答完等撤回时：没选的那个选项不再有悬停的样子，撤�
 	await expect(view(page, "照旧展开")).toBeAttached();
 	await page.waitForTimeout(900);
 	const box = card.locator("[data-ask-block]").last();
+	// 慢机器上几百毫秒里可能一帧没画，过渡停在起点：等放大镜亮了（移开是暗了）、这块没有在走的过渡，底色才算数
+	const still = (lit: boolean) =>
+		expect
+			.poll(() =>
+				box.evaluate((e) => {
+					const lens = e.querySelector(".ask-pic-open > span");
+					return {
+						lens: lens && getComputedStyle(lens).opacity,
+						moving: e
+							.getAnimations({ subtree: true })
+							.filter((a) => a.playState === "running").length,
+					};
+				}),
+			)
+			.toEqual({ lens: lit ? "1" : "0.7", moving: 0 });
 	const look = async () => {
 		await page.mouse.move(2, 2);
-		await page.waitForTimeout(300);
+		await still(false);
 		const style = () =>
 			box.evaluate((e) => {
 				const s = getComputedStyle(e);
@@ -353,16 +368,7 @@ test("答完等撤回时：没选的那个选项不再有悬停的样子，撤�
 		const before = await style();
 		await box.scrollIntoViewIfNeeded();
 		await box.locator("img").hover();
-		// 放大镜三种时候都亮。慢机器上几百毫秒里可能一帧没画，过渡停在起点：
-		// 先等它亮了，下面说「底色没变」才算数
-		await expect
-			.poll(() =>
-				box
-					.locator(".ask-pic-open > span")
-					.evaluate((e) => getComputedStyle(e).opacity),
-			)
-			.toBe("1");
-		await page.waitForTimeout(300);
+		await still(true);
 		return { before, over: await style() };
 	};
 	const live = await look();

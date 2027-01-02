@@ -124,6 +124,7 @@ function mount(extra?: ReactNode) {
 }
 
 beforeEach(() => {
+	notificationsStore.setState({ goneWhy: {} });
 	answers = [];
 	reads = 0;
 	vi.stubGlobal("fetch", async (req: RequestInfo | URL, init?: RequestInit) => {
@@ -285,6 +286,22 @@ describe("快答浮层", () => {
 		expect(gone()).toHaveTextContent("线程 c");
 		expect(screen.queryByRole("button", { name: "下一件" })).toBeNull();
 		expect(answers).toEqual([]);
+	});
+
+	it.each([
+		["nothing_left", "别处已经清完了"],
+		["answered", "在别处答过了"],
+		["expired", "过了时间，这件作废了"],
+		[undefined, "这件不用答了"],
+	] as const)("别处没了，原因 %s：写「%s」，晚到也换上", (why, text) => {
+		mount();
+		act(() => openQuickAnswer());
+		elsewhere("n-a");
+		expect(gone()).toHaveTextContent("这件不用答了");
+		act(() =>
+			notificationsStore.getState().onResolved(["n-a"], Date.now(), why),
+		);
+		expect(gone()).toHaveTextContent(text);
 	});
 
 	it("作答得到 409（别处先答了）：不自动换卡，接着按也不提交", async () => {

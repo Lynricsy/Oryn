@@ -1204,6 +1204,23 @@ describe("RealtimeClient", () => {
 	describe("死连接检测（M9.6 验收 R9）", () => {
 		const PING = 25_000;
 
+		it("断开时记下最后一次收到消息的时刻，不是发现断了的时刻", async () => {
+			const ws = await connected(client);
+			const clock = vi.spyOn(Date, "now").mockReturnValue(5_000);
+			ws.recv({ type: "pong" });
+			clock.mockReturnValue(200_000);
+			ws.drop();
+			expect(connectionStore.getState()).toMatchObject({
+				status: "reconnecting",
+				heardAt: 5_000,
+			});
+			clock.mockRestore();
+			// 切回前台从头重连时状态变回「连接中」，时刻不能丢；真连上才清
+			connectionStore.setState({ attempts: 0 });
+			client.retryNow();
+			expect(connectionStore.getState().heardAt).toBe(5_000);
+		});
+
 		it("一次 ping 之后整个心跳周期没有任何消息：放弃连接、显示重连并重建", async () => {
 			const ws = await connected(client);
 			vi.advanceTimersByTime(PING);
