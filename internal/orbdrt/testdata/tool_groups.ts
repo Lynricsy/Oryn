@@ -67,7 +67,7 @@ function load() {
 		return out;
 	};
 	const prompt = async (ctx: Ctx) =>
-		((await emit("before_agent_start", ctx)) as { systemPrompt: string[] }[]).map((r) => r.systemPrompt.join("\n")).join("\n");
+		((await emit("before_agent_start", ctx)) as { systemPrompt?: string[] }[]).map((r) => (r.systemPrompt ?? []).join("\n")).join("\n");
 	const loadGroups = (ctx: Ctx, groups: string[]) =>
 		(tools.get("load_tools") ?? fail("没有注册 load_tools")).execute("lt", { groups }, undefined, undefined, ctx);
 	return { tools, emit, prompt, loadGroups, active: () => active };

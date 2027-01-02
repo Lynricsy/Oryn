@@ -3748,7 +3748,7 @@ async function fetchRules(sock: string): Promise<OwnerRule[] | undefined> {
 		if (!reply.ok) throw new Error(`${reply.code}: ${reply.message}`);
 		return (reply.result as unknown as { rules: OwnerRule[] }).rules;
 	} catch (err) {
-		console.error("oryn-orb: rules.get failed:", err);
+		console.error(`oryn-orb: rules.get failed: ${err instanceof Error ? err.message : String(err)}`);
 		return undefined;
 	}
 }

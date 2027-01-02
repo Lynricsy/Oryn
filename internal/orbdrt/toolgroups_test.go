@@ -22,5 +22,5 @@ func TestToolGroups(t *testing.T) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bun, "testdata/tool_groups.ts", "assets/oryn-orb.ts").CombinedOutput()
 	require.NoError(t, err, "tool_groups.ts 失败：\n%s", string(out))
-	assert.Equal(t, "OK", strings.TrimSpace(string(out)))
+	assert.True(t, strings.HasSuffix(strings.TrimSpace(string(out)), "\nOK"), "%s", out) // 前面是取不到规矩时记的日志
 }

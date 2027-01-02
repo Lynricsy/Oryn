@@ -145,8 +145,8 @@ if (weird.content[0].text !== "weird_code: detail from orbd") fail(`未知错误
 const before = handlers.get("before_agent_start") ?? fail("没有注册 before_agent_start");
 let prompt = "";
 for (const h of before) {
-	const r = (await h({ systemPrompt: [] }, { agent: { kind: "main" }, sessionManager: { getBranch: () => [] } })) as { systemPrompt: string[] };
-	prompt += r.systemPrompt.join("\n");
+	const r = (await h({ systemPrompt: [] }, { agent: { kind: "main" }, sessionManager: { getBranch: () => [] } })) as { systemPrompt?: string[] };
+	prompt += (r.systemPrompt ?? []).join("\n");
 }
 if (!prompt.includes("browser_login list") || !prompt.includes("browser_login otp")) fail("桌面指引里缺少 browser_login 的用法");
 
