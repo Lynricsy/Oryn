@@ -248,7 +248,7 @@ func (s *Service) settleAnswerLocked(t *thread, d *uiDelivery, err error) {
 		s.recordAnswerLocked(t, d.id, d.key)
 		t.live.ResolveUI(d.id)
 		s.out().UIResolved(t.id, d.id)
-		s.observer().InputResolved(t.id, d.id)
+		s.obs.Load().inputResolved(t.id, d.id, apigen.ResolutionAnswered)
 		s.recompute(s.ctx, t)
 	}
 	d.err = err

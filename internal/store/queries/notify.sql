@@ -126,8 +126,36 @@ WHERE thread_id = CAST(@thread_id AS TEXT) AND kind = 'input' AND resolved_at IS
 
 -- Notifications of a Space question card. One notification may cover several cards: request_id is their ids joined by ",".
 -- name: ListQuestionNotifications :many
-SELECT CAST(request_id AS TEXT) AS request_id, resolved_at FROM notifications
+SELECT id, resolved_at FROM notifications
 WHERE thread_id = CAST(@thread_id AS TEXT) AND kind = 'input' AND instr(request_id, CAST(@question_id AS TEXT)) > 0;
+
+-- Use the same batch verdict for live events and reconnects. A missing card
+-- counts against unanimity. Only a receipt for this request's lifetime counts.
+-- name: ListInputResolutions :many
+WITH page AS (
+    SELECT x.id, x.thread_id, x.request_id, x.created_at, x.resolved_at FROM notifications x
+    WHERE x.id IN (sqlc.slice('ids')) AND x.kind = 'input' AND x.request_id IS NOT NULL
+    -- Prevent flattening the join into a lookup of every notification on the thread per receipt.
+    LIMIT -1
+)
+SELECT n.id, CAST(n.request_id AS TEXT) AS request_id,
+       CAST((
+           SELECT CASE WHEN MAX(q.state = 'pending') THEN 'pending'
+                       WHEN MIN(q.state IS 'answered') THEN 'answered'
+                       WHEN MIN(q.state IS 'expired') THEN 'expired'
+                       ELSE '' END
+           FROM json_each('[' || replace(json_quote(n.request_id), ',', '","') || ']') c
+           LEFT JOIN owner_questions q ON q.id = c.value AND q.thread_id = n.thread_id
+       ) AS TEXT) AS outcome
+FROM page n WHERE n.request_id GLOB 'oqs_*'
+UNION ALL
+-- Scan each thread's receipt range only once, even for a page of the same thread.
+SELECT n.id, CAST(n.request_id AS TEXT), 'answered'
+FROM (SELECT DISTINCT thread_id FROM page WHERE request_id NOT GLOB 'oqs_*') t
+CROSS JOIN thread_sends s ON s.thread_id = t.thread_id AND s.key >= 'answer:' AND s.key < 'answer;'
+JOIN page n ON n.thread_id = s.thread_id AND n.request_id = s.tag
+WHERE s.state = 'done' AND n.request_id NOT GLOB 'oqs_*'
+  AND s.created_at BETWEEN n.created_at AND n.resolved_at;
 
 -- name: DeleteNotificationsBefore :execrows
 DELETE FROM notifications WHERE created_at < @before;

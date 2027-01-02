@@ -20,6 +20,7 @@ type recObserver struct {
 	states   []StateEvent
 	inputs   []InputEvent
 	resolved []string
+	reasons  []apigen.WsServerNotificationsResolvedReason
 	seen     []string
 	turns    []TurnEvent
 	appended []string
@@ -53,10 +54,15 @@ func (r *recObserver) InputRequested(ev InputEvent) {
 	r.inputs = append(r.inputs, ev)
 }
 
-func (r *recObserver) InputResolved(_, id string) {
+func (r *recObserver) InputResolved(threadID, id string) {
+	r.InputResolvedWithReason(threadID, id, "")
+}
+
+func (r *recObserver) InputResolvedWithReason(_, id string, reason apigen.WsServerNotificationsResolvedReason) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.resolved = append(r.resolved, id)
+	r.reasons = append(r.reasons, reason)
 }
 
 func (r *recObserver) Seen(id string) {
@@ -84,7 +90,8 @@ func (r *recObserver) snapshot() recObserver {
 	defer r.mu.Unlock()
 	return recObserver{states: append([]StateEvent(nil), r.states...), inputs: append([]InputEvent(nil), r.inputs...),
 		resolved: append([]string(nil), r.resolved...), seen: append([]string(nil), r.seen...),
-		turns: append([]TurnEvent(nil), r.turns...), appended: append([]string(nil), r.appended...), order: append([]string(nil), r.order...)}
+		reasons: append([]apigen.WsServerNotificationsResolvedReason(nil), r.reasons...),
+		turns:   append([]TurnEvent(nil), r.turns...), appended: append([]string(nil), r.appended...), order: append([]string(nil), r.order...)}
 }
 
 func (f *fixture) frame(th *thread, s string) {
@@ -208,6 +215,7 @@ func TestObserverInputRequestedAndResolved(t *testing.T) {
 	f.frame(th, `{"type":"extension_ui_request","id":"c","method":"cancel","targetId":"u2"}`)
 	snap := o.snapshot()
 	assert.Equal(t, []string{"u1", "u2"}, snap.resolved)
+	assert.Equal(t, []apigen.WsServerNotificationsResolvedReason{apigen.ResolutionAnswered, ""}, snap.reasons)
 	assert.Contains(t, snap.seen, th.id, "ui.response 记为 Seen")
 
 	// 计划提案：第一次回调，重复提案不回调；plan_approval 成功 → InputResolved("plan")
@@ -235,6 +243,29 @@ func TestObserverInputRequestedAndResolved(t *testing.T) {
 	f.s.onAgentStatus(f.ctx, th.orbID, raw)
 	res := o.snapshot().resolved
 	assert.ElementsMatch(t, []string{"u1", "u2", PlanRequestID, "u3", PlanRequestID}, res)
+	assert.Equal(t, []apigen.WsServerNotificationsResolvedReason{apigen.ResolutionAnswered, "", "", "", ""}, o.snapshot().reasons)
+}
+
+// Core 的超时和主动撤回使用同一帧；归档或停下回合也不是答复。
+func TestObserverUnansweredRequest(t *testing.T) {
+	for _, end := range []string{"cancel", "stop", "archive"} {
+		t.Run(end, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th, _, o := readyThread(f)
+			f.frame(th, `{"type":"agent_start"}`)
+			f.frame(th, askFrame)
+			switch end {
+			case "stop":
+				f.frame(th, `{"type":"agent_end","isTerminal":true,"stopReason":"aborted"}`)
+			case "archive":
+				require.NoError(t, f.s.Archive(f.ctx, th.id))
+			}
+			f.frame(th, `{"type":"extension_ui_request","id":"c","method":"cancel","targetId":"ui-1"}`)
+			f.agentStatus(th, "exited")
+			assert.Equal(t, []string{"ui-1"}, o.snapshot().resolved)
+			assert.Equal(t, []apigen.WsServerNotificationsResolvedReason{""}, o.snapshot().reasons)
+		})
+	}
 }
 
 func TestObserverSeenOnFocusAndCommand(t *testing.T) {
@@ -328,6 +359,7 @@ func TestObserverAgentGapDefersInputResolution(t *testing.T) {
 	// 重现的请求仍可作答
 	require.NoError(t, f.s.UIResponse(f.ctx, th.id, json.RawMessage(`{"type":"extension_ui_response","id":"u1","value":"a"}`)))
 	assert.Equal(t, []string{"u2", "u1"}, o.snapshot().resolved)
+	assert.Equal(t, []apigen.WsServerNotificationsResolvedReason{"", apigen.ResolutionAnswered}, o.snapshot().reasons)
 }
 
 // B5：gap 后尚未核对时 agent 退出（实时缓冲真正丢弃），挂起的请求一并解决；gap / 退出时合成的失败应答不触发核对。

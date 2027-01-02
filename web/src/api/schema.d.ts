@@ -23059,6 +23059,11 @@ export interface components {
             readAt?: components["schemas"]["TimestampMs"];
             /** @description 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失 */
             resolvedAt?: components["schemas"]["TimestampMs"];
+            /**
+             * @description 仅已解决的提问通知。能确认已答或过期才返回；合并通知的结局不一致时省略。
+             * @enum {string}
+             */
+            resolvedReason?: "answered" | "expired";
             deliveries: components["schemas"]["NotificationDelivery"][];
             /**
              * @description 仅未解决、属于线程、可一触作答的 `input`（判定同 `POST notifications/{id}/answer`）：完整问题与选项，

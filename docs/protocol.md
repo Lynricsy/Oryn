@@ -565,7 +565,9 @@ Sec-Fetch-Site 不存在：
 
 匿名连接不算 focus、不记用户交互、不唤醒 orb；沿用 8MiB 积压预算（超出断开，客户端重连补拉；`share.snapshot` 与补发页同样不计入，按写出进度流控）。
 
-私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
+私有 WS 新增：`notification`（`WsServerNotification{notification}`）与 `notifications.read`（`WsServerNotificationsRead{id? | threadId?}`：`id` = 只这一条已读，`threadId` = 该线程的通知已读，都省略 = 全部已读），发给全部私有连接。`notifications.resolved`（`WsServerNotificationsResolved{ids, at, reason?}`）：这些 `input` 通知对应的请求已作答 / 取消 / 随 agent 重启消失（`InputResolved` 落库后广播），客户端记 `resolvedAt = at`、去掉 `quickAnswer`，不弹提示。
+
+线程作答确认送达后才带 `answered`。协调者提问全部已答带 `answered`，全部过期带 `expired`；混合结局、撤回（包括对话里已说清）、忽略、归档和原因不明的取消不带。重连时 `GET /notifications` 通过可选的 `resolvedReason` 补充仍有作答回执或提问卡记录可证的原因，不重发撤卡事件。缺少原因只表示不用再答。
 
 `ask` 的表单可能先于工具开始帧到达。控制面在原有通知延时内补齐提问，不重新计时。若通知已经发出，确认来源后只补全仍未解决的原通知，用同一 `id` 再发 `notification`。客户端按 `id` 原位更新 `request`、`quickAnswer`，不增加未读或重复提醒。Telegram 尽量编辑原消息；已发出的手机和浏览器推送不重发，原卡片可能仍需打开对话。调用与待答表单不能唯一匹配时，不提供快捷作答。
 

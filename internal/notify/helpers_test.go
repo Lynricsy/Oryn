@@ -219,6 +219,7 @@ type recBroadcaster struct {
 	notes    []apigen.Notification
 	reads    [][2]string // {threadID, id}
 	resolved []string
+	reasons  []apigen.WsServerNotificationsResolvedReason
 }
 
 func (r *recBroadcaster) Notification(n apigen.Notification) {
@@ -233,9 +234,10 @@ func (r *recBroadcaster) NotificationsRead(threadID, id string) {
 	r.mu.Unlock()
 }
 
-func (r *recBroadcaster) NotificationsResolved(ids []string, _ int64, _ apigen.WsServerNotificationsResolvedReason) {
+func (r *recBroadcaster) NotificationsResolved(ids []string, _ int64, reason apigen.WsServerNotificationsResolvedReason) {
 	r.mu.Lock()
 	r.resolved = append(r.resolved, ids...)
+	r.reasons = append(r.reasons, reason)
 	r.mu.Unlock()
 }
 

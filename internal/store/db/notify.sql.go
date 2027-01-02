@@ -601,6 +601,74 @@ func (q *Queries) ListDueNotificationDeliveries(ctx context.Context, now int64) 
 	return items, nil
 }
 
+const listInputResolutions = `-- name: ListInputResolutions :many
+WITH page AS (
+    SELECT x.id, x.thread_id, x.request_id, x.created_at, x.resolved_at FROM notifications x
+    WHERE x.id IN (/*SLICE:ids*/?) AND x.kind = 'input' AND x.request_id IS NOT NULL
+    -- Prevent flattening the join into a lookup of every notification on the thread per receipt.
+    LIMIT -1
+)
+SELECT n.id, CAST(n.request_id AS TEXT) AS request_id,
+       CAST((
+           SELECT CASE WHEN MAX(q.state = 'pending') THEN 'pending'
+                       WHEN MIN(q.state IS 'answered') THEN 'answered'
+                       WHEN MIN(q.state IS 'expired') THEN 'expired'
+                       ELSE '' END
+           FROM json_each('[' || replace(json_quote(n.request_id), ',', '","') || ']') c
+           LEFT JOIN owner_questions q ON q.id = c.value AND q.thread_id = n.thread_id
+       ) AS TEXT) AS outcome
+FROM page n WHERE n.request_id GLOB 'oqs_*'
+UNION ALL
+SELECT n.id, CAST(n.request_id AS TEXT), 'answered'
+FROM (SELECT DISTINCT thread_id FROM page WHERE request_id NOT GLOB 'oqs_*') t
+CROSS JOIN thread_sends s ON s.thread_id = t.thread_id AND s.key >= 'answer:' AND s.key < 'answer;'
+JOIN page n ON n.thread_id = s.thread_id AND n.request_id = s.tag
+WHERE s.state = 'done' AND n.request_id NOT GLOB 'oqs_*'
+  AND s.created_at BETWEEN n.created_at AND n.resolved_at
+`
+
+type ListInputResolutionsRow struct {
+	ID        string `json:"id"`
+	RequestID string `json:"requestId"`
+	Outcome   string `json:"outcome"`
+}
+
+// Use the same batch verdict for live events and reconnects. A missing card
+// counts against unanimity. Only a receipt for this request's lifetime counts.
+// Scan each thread's receipt range only once, even for a page of the same thread.
+func (q *Queries) ListInputResolutions(ctx context.Context, ids []string) ([]ListInputResolutionsRow, error) {
+	query := listInputResolutions
+	var queryParams []interface{}
+	if len(ids) > 0 {
+		for _, v := range ids {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:ids*/?", strings.Repeat(",?", len(ids))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInputResolutionsRow{}
+	for rows.Next() {
+		var i ListInputResolutionsRow
+		if err := rows.Scan(&i.ID, &i.RequestID, &i.Outcome); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNotificationChannels = `-- name: ListNotificationChannels :many
 SELECT id, kind, name, enabled, events, locale, config_enc, state, last_error, created_at, updated_at FROM notification_channels ORDER BY created_at, id
 `
@@ -762,7 +830,7 @@ func (q *Queries) ListPushSubscriptions(ctx context.Context) ([]PushSubscription
 }
 
 const listQuestionNotifications = `-- name: ListQuestionNotifications :many
-SELECT CAST(request_id AS TEXT) AS request_id, resolved_at FROM notifications
+SELECT id, resolved_at FROM notifications
 WHERE thread_id = CAST(?1 AS TEXT) AND kind = 'input' AND instr(request_id, CAST(?2 AS TEXT)) > 0
 `
 
@@ -772,7 +840,7 @@ type ListQuestionNotificationsParams struct {
 }
 
 type ListQuestionNotificationsRow struct {
-	RequestID  string `json:"requestId"`
+	ID         string `json:"id"`
 	ResolvedAt *int64 `json:"resolvedAt"`
 }
 
@@ -786,7 +854,7 @@ func (q *Queries) ListQuestionNotifications(ctx context.Context, arg ListQuestio
 	items := []ListQuestionNotificationsRow{}
 	for rows.Next() {
 		var i ListQuestionNotificationsRow
-		if err := rows.Scan(&i.RequestID, &i.ResolvedAt); err != nil {
+		if err := rows.Scan(&i.ID, &i.ResolvedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -194,6 +194,53 @@ func TestQuestionNotificationLifecycle(t *testing.T) {
 	assert.Len(t, f.pushed(), 2)
 }
 
+func TestQuestionResolutionReason(t *testing.T) {
+	for _, tc := range []struct {
+		state, second string
+		want          apigen.WsServerNotificationsResolvedReason
+	}{
+		{"answered", "", apigen.ResolutionAnswered},
+		{"expired", "", apigen.ResolutionExpired},
+		{"withdrawn", "", ""},
+		{"dismissed", "", ""},
+		{"closed", "", ""},
+		{"answered", "expired", ""},
+		{"withdrawn", "answered", ""},
+		{"expired", "expired", apigen.ResolutionExpired},
+	} {
+		t.Run(tc.state+"-"+tc.second, func(t *testing.T) {
+			f := newFixture(t)
+			chat := f.spaceChat("")
+			f.ask(chat, "oqs_a", "第一张")
+			if tc.second != "" {
+				f.ask(chat, "oqs_b", "第二张")
+			}
+			f.turn(chat, true)
+			f.advance(2 * time.Second)
+			require.Len(t, f.out.Notes(), 1)
+			id := f.out.Notes()[0].ID
+			// 撤回理由即使提到主人在对话里说清了，也不算作答。
+			f.exec(`UPDATE owner_questions SET state=?, settled_at=1, reason='已在对话里回答' WHERE id='oqs_a'`, tc.state)
+			f.s.QuestionSettled(chat, "oqs_a")
+			f.s.processEvents(f.ctx)
+			if tc.second != "" {
+				require.Empty(t, f.out.Resolved())
+				f.exec(`UPDATE owner_questions SET state=?, settled_at=2 WHERE id='oqs_b'`, tc.second)
+				f.s.QuestionSettled(chat, "oqs_b")
+			}
+			f.s.QuestionSettled(chat, "oqs_a")
+			f.s.processEvents(f.ctx)
+			require.Equal(t, []string{id}, f.out.Resolved())
+			assert.Equal(t, []apigen.WsServerNotificationsResolvedReason{tc.want}, f.out.reasons)
+
+			list, err := f.newService().List(f.ctx, 50, 0, false)
+			require.NoError(t, err)
+			require.Len(t, list.Notifications, 1)
+			assertResolution(t, list.Notifications[0], tc.want)
+		})
+	}
+}
+
 // 已经送到设备上的提问推送，答完后撤回；还没送出（渠道暂时失败、等着重试）的不再发。
 func TestQuestionPushWithdrawn(t *testing.T) {
 	f := newFixture(t)

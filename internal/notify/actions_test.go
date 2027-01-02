@@ -555,6 +555,52 @@ func TestAnswerWritten(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
+func assertResolution(t *testing.T, n apigen.Notification, want apigen.WsServerNotificationsResolvedReason) {
+	t.Helper()
+	require.NotNil(t, n.ResolvedAt)
+	raw, err := json.Marshal(n)
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	if want == "" {
+		assert.NotContains(t, fields, "resolvedReason")
+	} else {
+		assert.Equal(t, string(want), fields["resolvedReason"])
+	}
+}
+
+func TestInputResolutionOnReconnect(t *testing.T) {
+	f := newFixture(t)
+	id := f.thread("提问")
+	other := f.thread("另一条")
+	answered := f.inputNotification(id, "ask", uiFrame("ask"))
+	f.inputNotification(id, "gone", uiFrame("gone"))
+	now := f.clock.Now().UnixMilli()
+	for _, row := range []struct{ thread, key, tag string }{
+		{id, "answer:first", "ask"}, {other, "answer:other", "gone"}, {id, "not-an-answer", "gone"},
+	} {
+		require.NoError(t, f.st.Q.InsertThreadSend(f.ctx, db.InsertThreadSendParams{
+			ThreadID: row.thread, Key: row.key, Tag: row.tag, State: "done", Attachments: "[]", CreatedAt: now,
+		}))
+	}
+	f.s.InputResolvedWithReason(id, "ask", apigen.ResolutionAnswered)
+	f.s.InputResolved(id, "ask")
+	f.s.InputResolved(id, "gone")
+	f.flush()
+	require.Equal(t, []apigen.WsServerNotificationsResolvedReason{apigen.ResolutionAnswered, ""}, f.out.reasons)
+	list, err := f.newService().List(f.ctx, 50, 0, false)
+	require.NoError(t, err)
+	require.Len(t, list.Notifications, 2)
+	for _, note := range list.Notifications {
+		if note.ID == answered.ID {
+			assertResolution(t, note, apigen.ResolutionAnswered)
+		} else {
+			assertResolution(t, note, "")
+		}
+	}
+	assert.Len(t, f.out.Resolved(), 2)
+}
+
 // 提问原文只给应用内的清单：审批不带（内容在 quickAnswer 里）、太长的不带，答完就没有；主人写的字哪里都不留。
 func TestQuestionFrame(t *testing.T) {
 	f := newFixture(t)

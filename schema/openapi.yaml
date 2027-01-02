@@ -29023,6 +29023,10 @@ components:
           allOf:
             - $ref: '#/components/schemas/TimestampMs'
           description: 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失
+        resolvedReason:
+          type: string
+          enum: [answered, expired]
+          description: 仅已解决的提问通知。能确认已答或过期才返回；合并通知的结局不一致时省略。
         deliveries:
           type: array
           items: { $ref: '#/components/schemas/NotificationDelivery' }

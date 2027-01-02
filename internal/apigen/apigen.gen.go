@@ -4274,6 +4274,24 @@ func (e MemoryStatusState) Valid() bool {
 	}
 }
 
+// Defines values for NotificationResolvedReason.
+const (
+	NotificationResolvedReasonAnswered NotificationResolvedReason = "answered"
+	NotificationResolvedReasonExpired  NotificationResolvedReason = "expired"
+)
+
+// Valid indicates whether the value is a known member of the NotificationResolvedReason enum.
+func (e NotificationResolvedReason) Valid() bool {
+	switch e {
+	case NotificationResolvedReasonAnswered:
+		return true
+	case NotificationResolvedReasonExpired:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NotificationAvatarKind.
 const (
 	NotificationAvatarKindAssistant NotificationAvatarKind = "assistant"
@@ -19294,6 +19312,9 @@ type Notification struct {
 	// ResolvedAt 仅 `input`：请求已被作答 / 取消 / 随 agent 重启消失
 	ResolvedAt *TimestampMs `json:"resolvedAt,omitempty"`
 
+	// ResolvedReason 仅已解决的提问通知。能确认已答或过期才返回；合并通知的结局不一致时省略。
+	ResolvedReason *NotificationResolvedReason `json:"resolvedReason,omitempty"`
+
 	// ThreadID 所属线程；系统通知（`budget`，以及定时无法建出线程 / 被自动暂停的 `error`）没有线程，省略
 	ThreadID *ThreadID `json:"threadId,omitempty"`
 	Title    string    `json:"title"`
@@ -19301,6 +19322,9 @@ type Notification struct {
 	// URL 站内路径。有线程为 `/t/<threadId>`；没有线程为该通知的落点（`/stats/usage`、`/settings/automations`）
 	URL string `json:"url"`
 }
+
+// NotificationResolvedReason 仅已解决的提问通知。能确认已答或过期才返回；合并通知的结局不一致时省略。
+type NotificationResolvedReason string
 
 // NotificationAnswerRequest `option` 与 `text` 恰好给一个
 type NotificationAnswerRequest struct {

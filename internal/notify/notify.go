@@ -1126,10 +1126,14 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 		return apigen.NotificationList{}, err
 	}
 	byN := map[string][]db.NotificationDelivery{}
+	var resolved []string
 	if len(rows) > 0 {
 		nids := make([]string, len(rows))
 		for i, r := range rows {
 			nids[i] = r.ID
+			if r.Kind == KindInput && r.ResolvedAt != nil && r.RequestID != nil {
+				resolved = append(resolved, r.ID)
+			}
 		}
 		dels, err := q.ListDeliveriesByNotifications(ctx, nids)
 		if err != nil {
@@ -1147,11 +1151,29 @@ func (s *Service) List(ctx context.Context, limit int, before int64, unreadOnly 
 	if err != nil {
 		return apigen.NotificationList{}, err
 	}
+	// 重连只补能从记录确认的原因，不重发撤卡事件。
+	var reasons map[string]apigen.NotificationResolvedReason
+	if len(resolved) > 0 {
+		outcomes, err := q.ListInputResolutions(ctx, resolved)
+		if err != nil {
+			return apigen.NotificationList{}, err
+		}
+		reasons = make(map[string]apigen.NotificationResolvedReason, len(outcomes))
+		for _, row := range outcomes {
+			if reason := apigen.NotificationResolvedReason(row.Outcome); reason.Valid() {
+				reasons[row.ID] = reason
+			}
+		}
+	}
 	avatars := s.newAvatarResolver()
 	out := apigen.NotificationList{Notifications: make([]apigen.Notification, 0, len(rows)), Unread: int(unread)}
 	for _, r := range rows {
 		av := avatars.resolve(ctx, r)
-		out.Notifications = append(out.Notifications, notificationAPI(r, byN[r.ID], names, av, avatars.path(ctx, r.ThreadID, r.Link)))
+		n := notificationAPI(r, byN[r.ID], names, av, avatars.path(ctx, r.ThreadID, r.Link))
+		if reason, ok := reasons[r.ID]; ok {
+			n.ResolvedReason = &reason
+		}
+		out.Notifications = append(out.Notifications, n)
 	}
 	return out, nil
 }
