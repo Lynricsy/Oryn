@@ -27,6 +27,7 @@ const WEBKIT = [
 	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
+	"inbox-keys.e2e.ts",
 	"lightbox-fit.e2e.ts",
 	"long-io.e2e.ts",
 	"new-version.e2e.ts",

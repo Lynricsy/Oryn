@@ -91,7 +91,8 @@ function Toast({ n }: { n: AppNotification }) {
 export function NotificationToasts(): ReactNode {
 	const { t } = useTranslation();
 	const toasts = useNotifications((s) => s.toasts);
-	// 手机上放到页头（48px，Bot 的头像页头 88px）下面：横幅停留 6 秒，不能挡住返回、标题和视图按钮
+	// `--under` 是页头下面，按真实的页头量（`toast-place.ts`），这里写的是没有页头时用的。手机横竖都放在那里：
+	// 横幅停留 6 秒，不能挡住返回、标题和视图按钮
 	const compact = useBreakpoint() === "compact";
 	const build = useWebBuild((s) => s.card);
 	const shown = useMemo(
@@ -112,7 +113,7 @@ export function NotificationToasts(): ReactNode {
 				<section
 					ref={layer}
 					aria-label={t("notify.toastRegion")}
-					className={`pointer-events-none fixed data-[at=held]:invisible data-[at=under]:top-14! data-[at=bottom]:top-auto! data-[at=bottom]:bottom-[calc(max(var(--safe-bottom),var(--kb-inset))+0.75rem)] data-[at=bottom]:pt-0! ${compact ? "top-14 [--toast-gap:100vmax] [body:has([data-tall-header])_&]:top-24" : "top-3 [--toast-gap:0.75rem]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
+					className={`pointer-events-none fixed data-[at=held]:invisible data-[at=under]:top-(--under)! data-[at=bottom]:top-auto! data-[at=bottom]:bottom-[calc(max(var(--safe-bottom),var(--kb-inset))+0.75rem)] data-[at=bottom]:pt-0! ${compact ? "top-(--under) [--toast-gap:100vmax] [--under:3.5rem]" : "top-3 [--toast-gap:0.75rem] [--under:4rem] short:top-(--under) short:[--toast-gap:100vmax]"} right-3 z-[60] flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 pt-safe pr-safe`}
 				>
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />

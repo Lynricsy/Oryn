@@ -19,7 +19,7 @@ import {
 	parseToolApproval,
 	type ToolApproval,
 } from "../../lib/tool-approval";
-import { notificationsStore } from "../../state/notifications";
+import { type GoneWhy, notificationsStore } from "../../state/notifications";
 import { indexStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { Markdown } from "../markdown/Markdown";
@@ -84,7 +84,7 @@ export function useQuickAnswer(
 			: undefined;
 		const localAnswerFor =
 			thread?.state === "awaiting_input" ? thread.stateChangedAt : null;
-		let elsewhere = false;
+		let elsewhere: GoneWhy | undefined;
 		try {
 			await unwrap(
 				api.POST("/api/v1/notifications/{id}/answer", {
@@ -97,7 +97,7 @@ export function useQuickAnswer(
 				e instanceof ApiError &&
 				(e.code === "input_resolved" || e.code === "input_expired")
 			) {
-				elsewhere = true;
+				elsewhere = e.code === "input_expired" ? "expired" : "answered";
 				showToast(
 					e.code === "input_expired"
 						? { text: t("ui.expired"), tone: "err" }
@@ -114,8 +114,10 @@ export function useQuickAnswer(
 		} finally {
 			setSubmitting(id, null);
 		}
-		notificationsStore.getState().onResolved([id], { localAnswerFor });
-		onDone?.(elsewhere);
+		notificationsStore
+			.getState()
+			.onResolved([id], { localAnswerFor }, elsewhere);
+		onDone?.(elsewhere !== undefined);
 		return elsewhere ? "elsewhere" : "done";
 	};
 	return {
