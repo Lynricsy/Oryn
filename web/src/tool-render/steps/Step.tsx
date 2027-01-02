@@ -4,6 +4,7 @@ import { DiffNum } from "../../components/changes/DiffNum";
 import { TranscriptContext } from "../../components/transcript/context";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import i18n from "../../i18n";
+import { revealRow } from "../../lib/reveal-row";
 import { elapsedSince } from "../../lib/server-clock";
 import { toolFacts } from "../facts";
 import { useLiveNow } from "../parts";
@@ -287,7 +288,7 @@ export function Step(given: StepProps): ReactNode {
 				aria-expanded={p.open}
 				title={facts.command?.slice(0, 400) ?? p.label}
 				onClick={p.onToggle}
-				onKeyDown={walk}
+				{...stepKeys}
 			>
 				<Tile
 					glyph={glyph}
@@ -399,22 +400,34 @@ const Peek = ({
 );
 
 /** 上下键在步骤之间走，左右键合上、点开。 */
-export function walk(e: React.KeyboardEvent<HTMLButtonElement>) {
+function walk(e: React.KeyboardEvent<HTMLButtonElement>) {
 	const at = e.currentTarget;
 	const open = at.getAttribute("aria-expanded") === "true";
 	if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
 		if (open === (e.key === "ArrowLeft")) at.click();
 	} else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+		const box = at.closest("[data-testid=transcript]");
+		if (!box || at.dataset.clicked !== undefined) return;
 		const all = [
-			...(at
-				.closest("[data-testid=transcript]")
-				?.querySelectorAll<HTMLElement>(
-					'.sp-head, .rs-paper[data-paper="0"]',
-				) ?? []),
+			...box.querySelectorAll<HTMLElement>(
+				'.sp-head, .rs-paper[data-paper="0"]',
+			),
 		];
 		const next = all[all.indexOf(at) + (e.key === "ArrowDown" ? 1 : -1)];
-		next?.focus({ preventScroll: true });
-		next?.scrollIntoView({ block: "nearest" });
+		if (!next) return;
+		next.focus({ preventScroll: true });
+		revealRow(box, next);
 	} else return;
 	e.preventDefault();
 }
+
+/** 标题上的按键。点过的标题也有焦点，那时上下键照常滚页面；按键一来 `:focus-visible` 就成立，分不出，自己记。 */
+export const stepKeys = {
+	onKeyDown: walk,
+	onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+		e.currentTarget.dataset.clicked = "";
+	},
+	onBlur: (e: React.FocusEvent<HTMLButtonElement>) => {
+		delete e.currentTarget.dataset.clicked;
+	},
+};

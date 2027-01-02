@@ -38,6 +38,7 @@ import { shareAgentFace } from "../../share/identity";
 import { isThreadBusy, sendGeneratedPrompt } from "../../state/actions";
 import type { JsonRecord } from "../../state/message-builder";
 import { type ThreadStore, useThread } from "../../state/stores";
+import { say } from "../../tool-render/steps/say";
 import { isRecord } from "../../tool-render/util";
 import { Markdown } from "../markdown/Markdown";
 import { CHECK_ROW } from "../review/check-rows";
@@ -169,19 +170,33 @@ export function AdvisorCard(props: {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const { parsed } = props;
+	const rank = parsed.worstRank;
+	// 说话的是谁：有名字的都写上，没名字的合成一个「顾问」
+	const who = [
+		...new Set(
+			parsed.notes.map((n) => n.source ?? t("transcript.advisor.title")),
+		),
+	].join(say("listSep"));
 	return (
 		<>
 			<button
 				type="button"
 				className="tl-note"
-				data-rank={parsed.notes[0]?.rank}
+				data-rank={rank}
 				aria-expanded={open}
 				onClick={() => setOpen(!open)}
 			>
 				<span className="tl-note-icon">
-					<Icon name="alert" size={12} />
+					<Icon name={ADVISOR_LOOK[rank].icon} size={14} />
 				</span>
-				<span className="tl-note-who">{t("transcript.advisor.title")}</span>
+				<span className="tl-note-who" title={who}>
+					{who}
+				</span>
+				{(rank === "blocker" || rank === "concern") && (
+					<span className="tl-note-rank">
+						{t(`transcript.advisor.rank.${rank}`)}
+					</span>
+				)}
 				<span className="tl-note-text">
 					{open
 						? ""

@@ -198,10 +198,6 @@
 	fill: var(--s);
 }
 
-:root .tl-track {
-	stroke: var(--s);
-}
-
 /* 在跑：圆的，只有线、没填色，外面一圈轨道；跑完收成方瓷片，浮起来、填上色 */
 :root .tl-tile[data-state="run"] {
 	border-radius: 50%;
@@ -470,9 +466,38 @@
 	transition: opacity 140ms;
 }
 
+/* 点开后灰底只垫标题：画在标题自己身上，标题占几行就多高 */
 :root .tx-row .nt-item .tv-card[data-open]:has(> .sp-head)::before {
-	bottom: auto;
-	height: var(--row-h);
+	display: none;
+}
+
+.tv-card[data-open] > .sp-head {
+	border-radius: 12px;
+	transition: box-shadow 140ms;
+}
+
+:root
+	.tx-row
+	.nt-item
+	.tv-card[data-open]:not([data-whole])
+	> .sp-head:is(:hover, :focus-visible),
+:root
+	.tx-row
+	.nt-item[data-hot]
+	.tv-card[data-open]:not([data-whole], .tv-body .tv-card)
+	> .sp-head {
+	box-shadow: inset 0 0 0 100vmax
+		color-mix(in oklab, var(--text) 4.5%, transparent);
+}
+
+:root .tx-row .nt-item .tv-card[data-open]:not([data-whole]) > .sp-head:active {
+	box-shadow: inset 0 0 0 100vmax
+		color-mix(in oklab, var(--text) 7.5%, transparent);
+}
+
+.tv-card[data-open] > .sp-head:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
 }
 
 :root .tx-row .nt-item .tv-card:has(> :is(.sp-head, .sp-peek):hover)::before,
@@ -1337,6 +1362,47 @@
 	width: var(--tile);
 }
 
+/* 阻断、关注一眼看得出；建议和批注照旧是灰的 */
+:root .tl-note {
+	--rank: var(--nt-faint);
+}
+
+:root .tl-note[data-rank="blocker"] {
+	--rank: var(--sp-bad);
+}
+
+:root .tl-note[data-rank="concern"] {
+	--rank: var(--sp-warn);
+}
+
+:root .tl-note > .tl-note-icon {
+	color: var(--rank);
+}
+
+:root .tl-note > .tl-note-who {
+	flex: 0 1 auto;
+	max-width: 45%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:root .tl-note > .tl-note-rank {
+	flex: none;
+	margin-left: -5px;
+	padding: 0 6px;
+	border-radius: 6px;
+	background: color-mix(in oklab, var(--rank) 12%, transparent);
+	font-size: 11.5px;
+	font-weight: 560;
+	line-height: 18px;
+	color: var(--rank);
+}
+
+:root .tl-note[data-rank="blocker"] > .tl-note-text {
+	color: color-mix(in oklab, var(--text) 84%, transparent);
+}
+
 /* ================================================================ 手机 */
 @media (max-width: 640px) {
 	:root {
@@ -1374,6 +1440,56 @@
 
 	.sp-obj:has(> .ro-files) {
 		flex: 1 1 auto;
+	}
+
+	/* 派子 agent：第二行从瓷片右边占到头，头像和角标留足高度，名字挤了先缩后面的 */
+	.sp-head[data-kind="agent"] {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		gap: 0 12px;
+	}
+
+	.sp-head[data-kind="agent"] .sp-main {
+		display: contents;
+	}
+
+	.sp-head[data-kind="agent"] .sp-title {
+		line-height: var(--row-h);
+	}
+
+	.sp-head[data-kind="agent"] .sp-obj {
+		grid-column: 2 / -1;
+		grid-row: 2;
+		gap: 12px;
+		height: 28px;
+		margin-top: -8px;
+		padding-bottom: 6px;
+		box-sizing: content-box;
+		overflow: visible;
+	}
+
+	.sp-obj > .ro-who {
+		flex: 0 1 auto;
+		min-width: 20px;
+	}
+
+	.sp-obj > .ro-who:first-child {
+		flex-shrink: 0;
+		max-width: 60%;
+	}
+
+	.sp-obj > .ro-who > span:last-child {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* 四个以上：名字只留头一个，其余露头像 */
+	.sp-obj:has(> .ro-who:nth-child(4))
+		> .ro-who:not(:first-child)
+		> span:last-child {
+		display: none;
 	}
 
 	.sp-peek:not(.sp-tail) > span {

@@ -1616,7 +1616,7 @@ function soleCallAt(
 	return undefined;
 }
 
-/** 设计稿：结果落盘的时刻减去调用发出的时刻。 */
+/** 结果落盘的时刻减去调用发出的时刻。 */
 function tookOf(result: unknown, from: number | undefined): number | undefined {
 	const at = isRecord(result) ? result.timestamp : undefined;
 	return typeof at === "number" && from !== undefined && at > from

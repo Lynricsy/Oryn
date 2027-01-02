@@ -111,13 +111,52 @@ describe("AdvisorCard 与自定义消息渲染", () => {
 			},
 		};
 		renderInTranscript(<MessageView message={msg} live={false} />);
-		fireEvent.click(screen.getByRole("button", { name: /直接拼接 SQL/ }));
+		// 合着就看得出最重的是阻断、是谁说的
+		const row = screen.getByRole("button", { name: /直接拼接 SQL/ });
+		expect(row).toHaveAttribute("data-rank", "blocker");
+		expect(row).toHaveTextContent(/^security、.*perf阻断/);
+		fireEvent.click(row);
 		const card = screen.getByTestId("advisor-card");
 		expect(card.getAttribute("data-severity")).toBe("blocker");
 		expect(screen.getAllByTestId("advisor-note")).toHaveLength(4);
 		// 多来源时展示顾问名
 		expect(screen.getAllByText("security").length).toBeGreaterThanOrEqual(1);
 		expect(screen.getByText("perf")).toBeTruthy();
+	});
+
+	it("后台任务的回音：取消了的瓷片是停下的样子，不当做完", () => {
+		const told = (...statuses: string[]) => {
+			const { container, unmount } = renderInTranscript(
+				<MessageView
+					message={{
+						role: "custom",
+						customType: "async-result",
+						display: true,
+						content: "<system-notice>\ndone\n</system-notice>",
+						details: {
+							jobs: statuses.map((status, i) => ({
+								jobId: `bg_${i}`,
+								type: "bash",
+								status,
+								durationMs: 5000,
+							})),
+						},
+					}}
+					live={false}
+				/>,
+			);
+			const state = container
+				.querySelector("[data-testid=job-event] .tl-tile")
+				?.getAttribute("data-state");
+			unmount();
+			return state;
+		};
+		expect(told("cancelled")).toBe("int");
+		expect(told("completed")).toBe("ok");
+		expect(told("failed")).toBe("err");
+		expect(told("cancelled", "cancelled")).toBe("int");
+		expect(told("completed", "cancelled")).toBe("part");
+		expect(told("cancelled", "failed")).toBe("err");
 	});
 
 	it("通用 CustomMessage 包裹在 <system-notice> 等 XML 标签内时不再被 Markdown 吞空", () => {

@@ -172,9 +172,8 @@ export function baseToolName(name: string): string {
 export { bashLens } from "./tools/bash";
 export {
 	AgentTag,
-	outcomeOf,
-	type RosterRow,
 	rosterOf,
+	rowVisual,
 	taskDetails,
 	taskItems,
 } from "./tools/task";

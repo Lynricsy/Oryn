@@ -90,16 +90,16 @@ function taskIdLabel(id: string): string {
 /** 一个子 agent 的结局：中止 / 合并失败 / 完成 / 失败，同 TUI 的划分。 */
 export type Outcome = "done" | "mergeFailed" | "aborted" | "failed";
 
-export function outcomeOf(res: Record<string, unknown>): Outcome {
+function outcomeOf(res: Record<string, unknown>): Outcome {
 	if (res.aborted === true) return "aborted";
 	if (num(res.exitCode) === 0) return str(res.error) ? "mergeFailed" : "done";
 	return "failed";
 }
 
-/** 结果的头像状态：merge failed 时子 agent 本身已跑完（exitCode 0），头像记完成，合并失败由状态标说明。 */
+/** 结果的头像状态：没合进来也算没成，和读数一个说法。 */
 const OUTCOME_VISUAL: Record<Outcome, AgentVisualState> = {
 	done: "done",
-	mergeFailed: "done",
+	mergeFailed: "failed",
 	aborted: "aborted",
 	failed: "failed",
 };
@@ -253,12 +253,16 @@ export function rosterOf(
 	return rows.sort((a, b) => a.index - b.index).map(({ row }) => row);
 }
 
+/** 名册里一行的头像状态 */
+export function rowVisual(row: RosterRow): AgentVisualState {
+	return row.kind === "result"
+		? OUTCOME_VISUAL[outcomeOf(row.res)]
+		: (PROGRESS_VISUAL[str(row.p.status) ?? ""] ?? "running");
+}
+
 function rowTone(row: RosterRow): CellTone {
 	if (row.kind === "result") return OUTCOME_CELL[outcomeOf(row.res)];
-	return (
-		VISUAL_CELL[PROGRESS_VISUAL[str(row.p.status) ?? ""] ?? "running"] ??
-		"accent"
-	);
+	return VISUAL_CELL[rowVisual(row)] ?? "accent";
 }
 
 /** 名册里完成、未成功（失败 / 中止 / 合并失败）与还没结束的子 agent 各几个。 */

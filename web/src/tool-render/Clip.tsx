@@ -72,6 +72,36 @@ function gridOf(inner: HTMLElement): { off: number; row: number } | null {
 	return { off, row };
 }
 
+/** 结构化的输出：一条一条，窄屏会折行，每条高度不一。 */
+const ENTRIES = ".tv-lens-row, .tv-lens-commit, .tv-lens-item";
+
+/** 一条条的输出露哪几条：露开头，或露结尾。一条都放不下时为 null，按里面的行裁。 */
+function entriesOf(
+	inner: HTMLElement,
+	from: "head" | "tail" | "focus",
+	full: number,
+	limit: number,
+): { top: number; bottom: number; above: number; below: number } | null {
+	if (from === "focus") return null;
+	const at = inner.getBoundingClientRect().top;
+	const all = [...inner.querySelectorAll(ENTRIES)].map((el) => {
+		const r = el.getBoundingClientRect();
+		return { top: r.top - at, bottom: r.bottom - at };
+	});
+	if (from === "head") {
+		const last = all.findLastIndex((e) => e.bottom <= limit);
+		const end = all[last];
+		return end && last < all.length - 1
+			? { top: 0, bottom: end.bottom, above: 0, below: all.length - 1 - last }
+			: null;
+	}
+	const first = all.findIndex((e) => e.top >= full - limit);
+	const start = all[first];
+	return start && first > 0
+		? { top: start.top, bottom: full, above: first, below: 0 }
+		: null;
+}
+
 /** 露 `[top, bottom)` 这一段。 */
 function windowOf(
 	body: HTMLElement,
@@ -124,6 +154,8 @@ interface Cut {
 	above: number;
 	below: number;
 	row: number | null;
+	/** 藏了几条：每条高度不一时数出来的 */
+	entries?: number | undefined;
 }
 
 export function Clip({
@@ -173,8 +205,9 @@ export function Clip({
 			setCut(null);
 			return;
 		}
-		const grid = gridOf(body);
-		const { top, bottom } = windowOf(body, from, full, limit, grid);
+		const entries = entriesOf(body, from, full, limit);
+		const grid = entries ? null : gridOf(body);
+		const { top, bottom } = entries ?? windowOf(body, from, full, limit, grid);
 		el.style.maxHeight = `${bottom - top}px`;
 		rest.current = top;
 		el.scrollTop = top;
@@ -182,12 +215,14 @@ export function Clip({
 			above: Math.max(0, Math.round(top - (grid?.off ?? 0))),
 			below: Math.max(0, Math.round(full - bottom)),
 			row: grid?.row ?? null,
+			entries: entries ? entries.above + entries.below : undefined,
 		};
 		setCut((was) =>
 			was &&
 			was.above === next.above &&
 			was.below === next.below &&
-			was.row === next.row
+			was.row === next.row &&
+			was.entries === next.entries
 				? was
 				: next,
 		);
@@ -268,19 +303,15 @@ export function Clip({
 		hold(`clip-end:${id}`, true);
 		setAll(false);
 	};
-	const word = (side: "above" | "below", px: number) =>
-		cut?.row
-			? say(
-					from === "focus"
-						? side === "above"
-							? "stepsAbove"
-							: "stepsBelow"
-						: side === "above"
-							? "rowsAbove"
-							: "rowsBelow",
-					{ count: Math.max(1, Math.round(px / cut.row)) },
-				)
-			: say("showAll");
+	const word = (side: "above" | "below", px: number) => {
+		const unit = from === "focus" ? "steps" : "rows";
+		const count =
+			cut?.entries ??
+			(cut?.row ? Math.max(1, Math.round(px / cut.row)) : undefined);
+		return count === undefined
+			? say("showAll")
+			: say(side === "above" ? `${unit}Above` : `${unit}Below`, { count });
+	};
 	const more = (side: "above" | "below"): ReactNode =>
 		cut && cut[side] > 0 ? (
 			<button

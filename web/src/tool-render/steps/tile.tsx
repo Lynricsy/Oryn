@@ -535,7 +535,6 @@ export function Tile({
 	hue,
 	state,
 	turn,
-	part,
 	letter,
 }: {
 	glyph: GlyphName;
@@ -543,8 +542,6 @@ export function Tile({
 	state: TileState;
 	/** 等待：一小时转一圈，走过的那一角 */
 	turn?: number;
-	/** 待办：做完的比例 */
-	part?: number;
 	/** 接入的服务没有图标时用名字的首字母 */
 	letter?: string;
 }): ReactNode {
@@ -563,8 +560,6 @@ export function Tile({
 				<b>{letter.charAt(0).toUpperCase()}</b>
 			) : turn !== undefined ? (
 				<Face turn={turn} />
-			) : part !== undefined ? (
-				<Ring part={part} />
 			) : glyph === "think" ? (
 				<BrainGlyph live={state === "run"} />
 			) : (
@@ -617,26 +612,3 @@ const Face = ({ turn }: { turn: number }) => {
 		</svg>
 	);
 };
-
-const Ring = ({ part }: { part: number }) => (
-	<svg
-		viewBox="0 0 20 20"
-		className="tl-glyph"
-		fill="none"
-		stroke="currentColor"
-		strokeWidth="2.2"
-		strokeLinecap="round"
-		aria-hidden="true"
-	>
-		<circle cx="10" cy="10" r="6.2" className="tl-track" />
-		<circle
-			cx="10"
-			cy="10"
-			r="6.2"
-			pathLength="100"
-			strokeDasharray={`${Math.max(0.1, part * 100)} 100`}
-			transform="rotate(-90 10 10)"
-		/>
-		{part >= 1 && <path d="m7.4 10.2 1.8 1.7 3.3-3.6" strokeWidth="1.6" />}
-	</svg>
-);

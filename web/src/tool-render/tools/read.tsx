@@ -574,9 +574,11 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 			/>
 		);
 	}
+	// 网页的地址在正文上面那一条里
+	const told = info.kind === "url" && path === info.url;
 	return (
 		<>
-			{head}
+			{!told && head}
 			<Corrected info={info} />
 			{body}
 			<ReadRemarks split={split} info={info} />

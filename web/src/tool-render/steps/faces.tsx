@@ -4,7 +4,6 @@ import { type ReactNode, useMemo } from "react";
 import { ThreadCard } from "../../components/space/ThreadCard";
 import { Clip } from "../Clip";
 import { PictureStrip } from "../parts";
-import { outcomeOf, type RosterRow } from "../registry";
 import { detailsRecord, resultImagesOf, resultTextOf, str } from "../util";
 import {
 	baseOf,
@@ -143,18 +142,6 @@ const Address = ({ url, browser }: { url: string; browser: string | null }) => (
 );
 
 /* ------------------------------------------------------------------ 子 agent 与线程 */
-
-type Mood = "done" | "running" | "failed" | "aborted";
-export function moodOf(row: RosterRow | undefined, settled: boolean): Mood {
-	if (row?.kind === "result") {
-		const o = outcomeOf(row.res);
-		return o === "done" || o === "mergeFailed" ? "done" : o;
-	}
-	const s = row ? str(row.p.status) : null;
-	if (s === "completed") return "done";
-	if (s === "failed" || s === "aborted") return s;
-	return settled && !row ? "done" : "running";
-}
 
 function ThreadFaceBoard({ p }: { p: StepProps }): ReactNode {
 	const { args, result } = p.renderProps;

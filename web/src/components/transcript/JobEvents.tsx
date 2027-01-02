@@ -25,13 +25,12 @@ import { callJobs } from "../../state/jobs";
 import type { JsonRecord } from "../../state/message-builder";
 import { Clip } from "../../tool-render/Clip";
 import { lastLines, spell } from "../../tool-render/steps/info";
-import { Tile } from "../../tool-render/steps/tile";
+import { Tile, type TileState } from "../../tool-render/steps/tile";
 import { ToolView, type ToolViewProps } from "../../tool-render/ToolView";
 import { Markdown } from "../markdown/Markdown";
 import { JOB_STATUS_LOOK, JOB_TONE_TEXT } from "../thread/job-parts";
 import { openJob, openJobOfEntry, useThreadJobs } from "../thread/jobs-hooks";
 import { CopyButton } from "../ui/CopyButton";
-import type { Tone } from "../ui/data";
 import { Icon } from "../ui/icons";
 import { TranscriptContext } from "./context";
 
@@ -77,7 +76,7 @@ function gist(text: string, agent: boolean): string | undefined {
 
 /** 事件行外壳：一行头部（瓷片 + 标题 + 一句结论 + 读数）；有正文时整行可点开。 */
 function EventShell({
-	tone,
+	state,
 	title,
 	detail,
 	meta,
@@ -86,7 +85,7 @@ function EventShell({
 }: {
 	/** 子 agent 的回报 */
 	agent?: boolean;
-	tone: Tone;
+	state: TileState;
 	title: string;
 	detail?: string | null;
 	meta?: ReactNode;
@@ -98,7 +97,7 @@ function EventShell({
 			<Tile
 				glyph={agent ? "agent" : "term"}
 				hue={agent ? "agent" : "plain"}
-				state={tone === "err" ? "err" : "ok"}
+				state={state}
 			/>
 			<span className="min-w-0 truncate font-semibold text-[12.5px] text-fg">
 				{title}
@@ -237,6 +236,20 @@ function jobTitle(t: TFunction, job: DeliveredJob): string {
 		: t(`jobs.event.job.${job.status}`, { id: job.jobId });
 }
 
+const TILE: Record<DeliveredJob["status"], TileState> = {
+	running: "run",
+	completed: "ok",
+	failed: "err",
+	cancelled: "int",
+};
+
+/** 几个任务合成一行：有没成的先说没成，全被取消才算停下。 */
+function tileOfAll(jobs: readonly DeliveredJob[]): TileState {
+	if (jobs.some((j) => j.status === "failed")) return "err";
+	const stopped = jobs.filter((j) => j.status === "cancelled").length;
+	return stopped === 0 ? "ok" : stopped === jobs.length ? "int" : "part";
+}
+
 /** `async-result`：一个任务一行；一次交付多个任务时汇成一行，点开逐个列出。 */
 function JobResultEvent({
 	jobs,
@@ -251,10 +264,9 @@ function JobResultEvent({
 	const first = jobs[0];
 	if (!first) return null;
 	if (jobs.length === 1) {
-		const look = JOB_STATUS_LOOK[first.status];
 		return (
 			<EventShell
-				tone={look.tone}
+				state={TILE[first.status]}
 				title={jobTitle(t, first)}
 				agent={first.type === "task"}
 				detail={gist(first.result, first.type === "task")}
@@ -272,7 +284,7 @@ function JobResultEvent({
 	const failed = jobs.filter((j) => j.status === "failed").length;
 	return (
 		<EventShell
-			tone={failed > 0 ? "err" : "ok"}
+			state={tileOfAll(jobs)}
 			title={t("jobs.event.many", { count: jobs.length })}
 			detail={jobs.map((j) => j.jobId).join(" · ")}
 			meta={
@@ -332,7 +344,7 @@ function NotifyEvent({
 	const total = report.lines.length + report.omitted;
 	return (
 		<EventShell
-			tone="neutral"
+			state={report.stopped ? "int" : "ok"}
 			title={t(
 				report.kind === "service"
 					? "jobs.event.notifyService"
@@ -371,7 +383,7 @@ function DaemonExitEvent({ exit }: { exit: DaemonExit }): ReactNode {
 	const failed = exit.exitCode !== null && exit.exitCode !== 0;
 	return (
 		<EventShell
-			tone={failed ? "err" : "neutral"}
+			state={failed ? "err" : exit.state === "stopped" ? "int" : "ok"}
 			title={t("jobs.event.daemon", { name: exit.name })}
 			detail={exit.state}
 			meta={

@@ -1159,8 +1159,8 @@ function Sheet({
 		const run = [
 			grow,
 			el.animate(layers, { ...t, easing: "linear" }),
-			fade(face, at.face, going ? 1 : 0, going ? [0.3, 0.6] : [0, 0.22]),
-			fade(page, at.page, going ? 0 : 1, going ? [0.06, 0.4] : [0.2, 0.5]),
+			fade(face, at.face, going ? 1 : 0, going ? [0.16, 0.4] : [0, 0.26]),
+			fade(page, at.page, going ? 0 : 1, going ? [0.06, 0.36] : [0.06, 0.28]),
 		];
 		for (const a of run) a.currentTime = HEAD_START;
 		playing.current = run;

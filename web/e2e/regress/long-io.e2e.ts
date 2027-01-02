@@ -117,6 +117,8 @@ test("看全部在原处铺开：露着的那几行不动，标题吸顶，随�
 	await toggle(c);
 	const more = c.locator('.cl-more[data-side="above"]');
 	await expect(more).toHaveText(/前面 19\d\d 行/);
+	// 按钮压在输入框底下时点击会自己先滚：滚好了再量
+	await wheelTo(page, more);
 	const lastRow = () =>
 		c.evaluate((el) => {
 			const pre = el.querySelector(".tv-sec--out .tv-pre");

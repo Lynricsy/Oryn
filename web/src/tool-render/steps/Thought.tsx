@@ -20,7 +20,7 @@ import { useExpand } from "../../lib/use-expand";
 import { Clip } from "../Clip";
 import { Chev } from "./Chev";
 import { spell } from "./info";
-import { Clock, walk } from "./Step";
+import { Clock, stepKeys } from "./Step";
 import { say } from "./say";
 import { Tile } from "./tile";
 
@@ -69,7 +69,7 @@ function Live({ text }: { text: string }): ReactNode {
 	);
 }
 
-/** 全文：很长的先限高，在里面滚；要一口气看完就展开。 */
+/** 全文：很长的先露一段，点「还有 N 行」在原处铺开。 */
 function Full({ parts }: { parts: readonly ThoughtPart[] }): ReactNode {
 	return (
 		<Clip kind="out">
@@ -139,7 +139,7 @@ export function Thought({
 						aria-expanded={empty ? undefined : open}
 						disabled={empty}
 						onClick={toggle}
-						onKeyDown={walk}
+						{...stepKeys}
 					>
 						<Tile glyph="think" hue="think" state={live ? "run" : "ok"} />
 						<span className="sp-main">

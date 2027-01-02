@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useEffect, useRef } from "react";
+import { type ReactNode, useContext, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Icon, type IconName } from "../../components/ui/icons";
 import { ClipContext } from "../Clip";
@@ -284,7 +284,8 @@ function Row({
 function Body({ rows }: { rows: readonly PseudoRow[] }): ReactNode {
 	const { all, spread } = useContext(ClipContext);
 	const ref = useRef<HTMLDivElement>(null);
-	useEffect(() => {
+	// 画出来之前就收好：不然点开的头一帧整段正文露一下，把下面顶开。React 不认 until-found，只能自己写上去
+	useLayoutEffect(() => {
 		const el = ref.current;
 		if (!el) return;
 		if (all) {

@@ -18,21 +18,11 @@
 	--sp-mono:
 		"JetBrains Mono Variable", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
 		"Noto Sans CJK SC", ui-monospace, monospace;
-	/* 台面与托盘 */
-	--sp-tray: color-mix(
-		in oklab,
-		var(--accent) 8%,
-		color-mix(in oklab, var(--panel) 88%, var(--bg))
-	);
-	--sp-tray-line: color-mix(in oklab, var(--accent) 20%, transparent);
 	--sp-well: color-mix(in oklab, var(--text) 4%, var(--nt-paper));
 	--sp-good: color-mix(in oklab, var(--ok) 84%, var(--text));
 	--sp-bad: color-mix(in oklab, var(--err) 92%, var(--text));
 	--sp-warn: color-mix(in oklab, var(--warn) 62%, var(--text));
-	/* 终端：跑完是一块浅浅嵌进去的记录 */
 }
-
-/* 跑着的时候屏幕是亮的 */
 
 [data-theme="dark"]:root {
 	--nt-hair: color-mix(in oklab, var(--text) 11%, transparent);
@@ -41,7 +31,6 @@
 		0 0 0 1px color-mix(in oklab, #fff 11%, transparent),
 		inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.5),
 		0 8px 20px -8px rgb(0 0 0 / 0.6);
-	--sp-tray: color-mix(in oklab, var(--text) 3.5%, var(--panel));
 	--sp-well: color-mix(in oklab, #000 26%, var(--nt-paper));
 }
 
@@ -57,26 +46,6 @@
 .tv-card > .sp-face {
 	margin: 0 11px 11px;
 }
-
-/* ---------------- 命令：一小块终端 */
-
-/* 跑成的一条一行：命令占满，短结论跟在后面 */
-
-/* 说明已经写了在做什么，跑成的命令只占一行 */
-
-/* ---------------- 搜索：词在上，命中在下 */
-
-/* ---------------- 改文件：改动直接露 */
-
-/* 想改但没写进去的：划掉的颜色都淡着 */
-
-/* 两处之间：撕开的一道口子 */
-
-/* ---------------- 等待：小表盘和对方的回音 */
-
-/* 没过的用例：一条一行，名字是主角，文件名靠后 */
-
-/* 电脑上等的那件事和它最后一句话排在一行 */
 
 /* ---------------- 图：主角，给足地方 */
 .fx-photo .tv-imgs {
@@ -167,12 +136,6 @@
 	object-position: top;
 }
 
-/* 画图中：一张慢慢显出来的底片 */
-
-/* ---------------- 网页 */
-
-/* 台面上地方窄：一条来源占一行 */
-
 /* ---------------- 子 agent：谁、在做什么 */
 
 .fx-thread,
@@ -191,21 +154,6 @@
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 }
-
-/* ---------------- 待办：一圈进度，和前后两件 */
-
-/* ---------------- 接入的工具、GitHub、其余 */
-
-/* ---------------- 收紧后共用 */
-
-@keyframes sp-found {
-	0%,
-	55% {
-		box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 50%, transparent);
-	}
-}
-
-/* ---------------- 记忆：一张张便条 */
 
 .fx-address a:hover {
 	color: var(--text);

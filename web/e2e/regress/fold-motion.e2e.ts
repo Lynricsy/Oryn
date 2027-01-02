@@ -623,16 +623,18 @@ test("跑着时点开一步：后面的思考自己收起、再来几屏，点�
 					".sp-head:not([data-kind=think])[aria-expanded=false]",
 				),
 			].at(-1);
-		// 正贴着底、有一段思考开着时点：它随后自己收起，跟随就在那时错误地接上。
+		// 正跟着底、有一段思考开着时点：它随后自己收起，跟随就在那时错误地接上。
+		// 慢机器上一直在往底下滑、难得正好到底，滑到半路点也一样不该动。
 		// 在页面里等、等到就点：隔一趟再来取，这一行可能已经换掉了
 		const ready = () =>
-			list.scrollHeight - list.scrollTop - list.clientHeight <= 40 &&
+			list.scrollHeight - list.scrollTop - list.clientHeight <
+				list.clientHeight / 2 &&
 			list.querySelector(".sp-head[data-kind=think][data-state=run]");
 		const end = performance.now() + 20_000;
 		while (!(line() && ready()) && performance.now() < end)
 			await new Promise(requestAnimationFrame);
 		const at = line();
-		if (!at || !ready()) throw new Error("没等到贴着底、思考开着");
+		if (!at || !ready()) throw new Error("没等到跟着底、思考开着");
 		const from = list.scrollHeight;
 		const frames = await record(
 			() => [at.getBoundingClientRect().top],

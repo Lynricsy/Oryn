@@ -118,7 +118,6 @@ export function kindOf(props: ToolRenderProps, mcp: boolean): StepKind {
 	return SETS.script.has(name) ? "script" : "misc";
 }
 
-/** 没写说明时的叫法，也是无障碍名字里的动作。工具的英文名不露给主人。 */
 /** 参数里的叫法不止一种写法 */
 const ALIAS: Record<string, string> = {
 	q: "query",

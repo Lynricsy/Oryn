@@ -16,7 +16,13 @@ import { keepRoom } from "../../lib/use-expand";
 import { useIndex } from "../../state/stores";
 import { toolFacts } from "../facts";
 import { Shots, SiteMark } from "../parts";
-import { AgentTag, rosterOf, taskDetails, taskItems } from "../registry";
+import {
+	AgentTag,
+	rosterOf,
+	rowVisual,
+	taskDetails,
+	taskItems,
+} from "../registry";
 import { askPreview } from "../tools/ask";
 import { ciFailed } from "../tools/github-ci";
 import { jobsOf } from "../tools/job";
@@ -29,7 +35,6 @@ import {
 	resultTextOf,
 	str,
 } from "../util";
-import { moodOf } from "./faces";
 import {
 	argWord,
 	baseOf,
@@ -206,8 +211,15 @@ function Waited({ p }: { p: StepProps }) {
 	) : null;
 }
 
+/** 点开后完整的地址在里面，标题只留站点 */
+function addressOf(url: string, open: boolean): string {
+	const bare = url.replace(/^https?:\/\/(?:www\.)?/, "");
+	return open ? (bare.split(/[/?#]/, 1)[0] ?? bare) : bare;
+}
+
 function Crew({ p }: { p: StepProps }) {
-	const items = taskItems(p.renderProps.args);
+	const { args, result } = p.renderProps;
+	const items = taskItems(args);
 	const { results, progress } = taskDetails(p.renderProps);
 	const roster = rosterOf(results, progress);
 	return items.slice(0, 5).map((it, i) => {
@@ -219,10 +231,11 @@ function Crew({ p }: { p: StepProps }) {
 				? p.status === "err"
 					? "failed"
 					: "unknown"
-				: moodOf(
-						row,
-						p.renderProps.result !== undefined && p.status !== "deny",
-					);
+				: row
+					? rowVisual(row)
+					: result !== undefined && p.status !== "deny"
+						? "done"
+						: "running";
 		return (
 			<span className="ro-who" key={i} data-mood={mood}>
 				<AgentTag
@@ -416,7 +429,7 @@ export function RowObject({
 			return (
 				<span className="ro-url">
 					<Site host={hostOf(url)} />
-					<span>{url.replace(/^https?:\/\/(?:www\.)?/, "")}</span>
+					<span>{addressOf(url, p.open)}</span>
 				</span>
 			);
 		}
@@ -439,7 +452,7 @@ export function RowObject({
 					<Shots images={shots.slice(0, 4)} />
 					{url ? (
 						<span className="ro-url">
-							<span>{url.replace(/^https?:\/\//, "")}</span>
+							<span>{addressOf(url, p.open)}</span>
 						</span>
 					) : (
 						words && <span className="ro-dim ro-long">{words}</span>
