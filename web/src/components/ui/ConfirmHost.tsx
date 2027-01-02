@@ -7,10 +7,12 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { confirmStore, settleConfirm } from "../../lib/confirm";
 import { Button, Dialog } from "./primitives";
+import { useSettled } from "./twice";
 
 export function ConfirmHost(): ReactNode {
 	const { t } = useTranslation();
 	const pending = useStore(confirmStore, (s) => s.pending);
+	const settled = useSettled(pending?.settle ? pending : null);
 	return (
 		<Dialog
 			open={pending !== null}
@@ -38,6 +40,7 @@ export function ConfirmHost(): ReactNode {
 					<Button
 						variant={pending?.danger ? "danger" : "primary"}
 						data-testid="confirm-ok"
+						disabled={pending?.settle && !settled}
 						onClick={() => settleConfirm(true)}
 					>
 						{pending?.action}

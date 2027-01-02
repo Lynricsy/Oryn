@@ -1603,6 +1603,7 @@ async function N7() {
 	const dialog = page.getByRole("dialog").filter({ hasText: "附件" });
 	const row = dialog.locator("li", { hasText: attName });
 	await row.getByRole("button", { name: "发布", exact: true }).click();
+	await page.getByTestId("confirm-ok").click();
 	await row.getByText("已公开").waitFor({ timeout: 15_000 });
 	await shot(page, "N7-attachment-published");
 	await page.keyboard.press("Escape");

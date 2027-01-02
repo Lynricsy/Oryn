@@ -1,5 +1,5 @@
 /**
- * 分享对话框：无命中直接创建（新链接置顶并复制）、有命中 → 勾选确认 → 带 `acknowledgeFindings` 重发、撤销两步确认。
+ * 分享对话框：无命中直接创建（新链接置顶并复制）、有命中 → 列名单 → 带 `ackToken` 重发、撤销两步确认。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -21,6 +21,7 @@ import {
 import type { ShareScan, ThreadShare } from "../../api/share-queries";
 import i18n from "../../i18n";
 import { getThreadStore } from "../../state/stores";
+import { stubAllVisible } from "../../test/visible";
 import { registerRevealer } from "../transcript/reveal";
 import { ShareDialog } from "./ShareDialog";
 
@@ -151,6 +152,7 @@ const chooseReveal = () =>
 	);
 
 beforeEach(() => {
+	stubAllVisible();
 	writeText = vi.fn(async (_text: string) => {});
 	Object.defineProperty(navigator, "clipboard", {
 		value: { writeText },
@@ -205,25 +207,26 @@ describe("ShareDialog", () => {
 		);
 		fireEvent.click(createButton());
 		expect(
-			await screen.findByText(T("share.reveal.title")),
+			await screen.findByRole("button", {
+				name: T("share.reveal.confirm", { count: 2, n: "2" }),
+			}),
 		).toBeInTheDocument();
 		expect(screen.getByText(T("share.rule.api_key_sk"))).toBeInTheDocument();
-		expect(screen.getByText("sk-t…23")).toBeInTheDocument();
 		expect(screen.getByText("bash")).toBeInTheDocument();
-		expect(screen.queryByRole("checkbox")).toBeNull();
-		const confirm = () =>
-			fireEvent.click(
-				screen.getByRole("button", { name: T("share.reveal.confirm") }),
-			);
-		confirm();
+		// 原来那个按钮留在原位，但不能点
+		expect(createButton()).toBeDisabled();
+		const confirm = async (count: number) => {
+			const button = await screen.findByRole("button", {
+				name: T("share.reveal.confirm", { count, n: `${count}` }),
+			});
+			await waitFor(() => expect(button).toBeEnabled());
+			fireEvent.click(button);
+		};
+		await confirm(2);
 		await waitFor(() => expect(posts).toHaveLength(2));
-		await waitFor(() =>
-			expect(
-				screen.getByRole("button", { name: T("share.reveal.confirm") }),
-			).toBeEnabled(),
-		);
 		expect(writeText).not.toHaveBeenCalled();
-		confirm();
+		// 令牌连同上一批一起公开：数目是两批加起来
+		await confirm(4);
 		await waitFor(() => expect(posts).toHaveLength(3));
 		expect(posts.map((p) => p.ackToken)).toEqual([undefined, "t1", "t2"]);
 		await waitFor(() =>
@@ -234,6 +237,21 @@ describe("ShareDialog", () => {
 		expect(
 			screen.getByRole("radio", { name: new RegExp(T("share.reveal.off")) }),
 		).toBeChecked();
+	});
+
+	it("名单出来后改了选项：名单作废，重新查", async () => {
+		setup({ findings: true });
+		chooseReveal();
+		fireEvent.click(createButton());
+		await screen.findByTestId("share-findings");
+		fireEvent.click(
+			screen.getByRole("radio", { name: new RegExp(T("share.mode.live")) }),
+		);
+		expect(screen.queryByTestId("share-findings")).toBeNull();
+		fireEvent.click(createButton());
+		await waitFor(() => expect(posts).toHaveLength(2));
+		expect(posts[1]).toEqual({ mode: "live", reveal: true });
+		await screen.findByTestId("share-findings");
 	});
 
 	it("撤销要点两次", async () => {

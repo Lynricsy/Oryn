@@ -10,6 +10,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import type { ThreadShare } from "../../api/share-queries";
 import i18n from "../../i18n";
+import { stubAllVisible } from "../../test/visible";
 import { ShareProtection } from "./ShareProtection";
 
 const T = (k: string, o: Record<string, unknown> = {}) =>
@@ -117,6 +118,7 @@ it("展开后逐项列出位置与种类，可以定位", async () => {
 });
 
 it("升级后先遮住了的旧分享：说明原因，看过清单后恢复；已公开原文的可以改回遮住", async () => {
+	stubAllVisible();
 	const calls: [string, unknown][] = [];
 	vi.stubGlobal(
 		"fetch",
@@ -154,8 +156,12 @@ it("升级后先遮住了的旧分享：说明原因，看过清单后恢复；�
 	view({ needsConfirm: true });
 	expect(screen.getByText(R("old"))).toBeInTheDocument();
 	click(R("review"));
-	expect(await screen.findByText("ghp_…f6")).toBeInTheDocument();
-	click(R("confirm"));
+	const confirm = await screen.findByRole("button", {
+		name: R("confirm", { count: 1, n: "1" }),
+	});
+	expect(screen.queryByText("ghp_…f6")).toBeNull();
+	await waitFor(() => expect(confirm).toBeEnabled());
+	fireEvent.click(confirm);
 	await waitFor(() => expect(calls).toHaveLength(2));
 	expect(calls.map((c) => c[1])).toEqual([{}, { ackToken: "t1" }]);
 
