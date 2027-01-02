@@ -297,7 +297,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	var recovery recoveryBatch
 	var checking *db.RegisterThreadRecoveryParams
 	var groupStopped []string
-	trackRecovery := s.cfg.RecoveryQuota != nil && main && resending == nil && t.kind == KindWork && !t.hidden && !t.main && t.archivedAt == nil
+	trackRecovery := s.RecoveryEnabled() && main && resending == nil && t.kind == KindWork && !t.hidden && !t.main && t.archivedAt == nil
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
 			resentSeq = resending.seq
@@ -487,7 +487,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 		}
 		if trackRecovery && (recovery.last != nil || leafJumped) {
 			var err error
-			checking, err = ingestRecovery(ctx, q, t, p.File, recovery, leafJumped, now, &groupStopped)
+			checking, err = ingestRecovery(ctx, q, t, p.File, recovery, leafJumped, now, &groupStopped, s.AutomaticRecovery())
 			if err != nil {
 				return err
 			}

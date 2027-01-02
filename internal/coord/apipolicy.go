@@ -156,7 +156,8 @@ func buildAPIPolicy() map[string]opPolicy {
 	// 摘要和完整结论都直接取自线程原文。
 	set("threads", opDeny, deny(denyHuman), "listThreadResults", "getThreadResult")
 	set("threads", opDeny, deny(denyHuman), "listHeldAnswers", "holdAnswer", "undoHeldAnswer", "stopThreadRecovery")
-	set("threads", opDeny, deny(denyHuman), "listLoginRecoveries", "decideLoginRecoveries")
+	set("threads", opDeny, deny(denyHuman), "listLoginRecoveries", "decideLoginRecoveries", "selectRecoveryRole", "retryThreadRecovery")
+	set("settings", opDeny, deny(denyHuman), "getQuotaRecoverySettings", "putQuotaRecoverySettings")
 	// 没推送代码的留存含差异原文；放回与删除只由主人决定
 	set("threads", opDeny, deny(denyHuman), "getThreadKeptCode", "deleteThreadKeptCode", "restoreThreadKeptCode")
 	// M38 对外线程 API：只接受访问令牌主体，助手用 create_thread 与线程工具

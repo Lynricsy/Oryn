@@ -2300,6 +2300,45 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/LoginRecoveryResult' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/recovery/role:
+    parameters:
+      - $ref: '#/components/parameters/ThreadIdPath'
+    post:
+      tags: [threads]
+      operationId: selectRecoveryRole
+      summary: 仅从这张卡换角色或模型，确认成功后立即安排这一轮
+      description: 旧卡返回 409，角色不可用为 model_unavailable，未收到确认是 model_switch_failed。不会沿用原定时。后续启动失败看卡片状态。
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecoveryRoleRequest' }
+      responses:
+        '204': { description: 已换好并安排启动，不代表模型已经应答 }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v1/threads/{id}/recovery/retry:
+    parameters:
+      - $ref: '#/components/parameters/ThreadIdPath'
+    post:
+      tags: [threads]
+      operationId: retryThreadRecovery
+      summary: 主人按眼前这一代手动重试，可能重放工具，须先确认
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StopThreadRecoveryRequest' }
+      responses:
+        '204': { description: 已受理手动重试 }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/recovery/stop:
     parameters:
       - { $ref: '#/components/parameters/ThreadIdPath' }
@@ -6394,6 +6433,41 @@ paths:
               schema: { $ref: '#/components/schemas/NotificationSummarySettings' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/settings/quota-recovery:
+    get:
+      tags: [settings]
+      operationId: getQuotaRecoverySettings
+      summary: 额度恢复后是否自动接着做（全局，默认关）
+      security:
+        - cookieAuth: []
+        - deviceBearer: []
+      responses:
+        '200':
+          description: 当前开关
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaRecoverySettings' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      tags: [settings]
+      operationId: putQuotaRecoverySettings
+      summary: 仅主人可改。关掉会停下未发出的等待，再开不自动恢复旧任务
+      security:
+        - cookieAuth: []
+          csrfHeader: []
+        - deviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaRecoverySettings' }
+      responses:
+        '200':
+          description: 保存后的设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuotaRecoverySettings' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v1/settings/agent-auto-resume:
     get:
       tags: [settings]
@@ -19021,6 +19095,11 @@ components:
         recipientIds:
           type: array
           items: { type: string }
+    QuotaRecoverySettings:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean, default: false }
     AgentAutoResumeSettings:
       type: object
       required: [enabled]
@@ -24748,6 +24827,16 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/LoginRecovery' }
+    RecoveryRoleRequest:
+      type: object
+      description: role 与 provider + modelId 二选一
+      required: [id, revision]
+      properties:
+        id: { type: string, minLength: 1 }
+        revision: { type: integer, format: int64, minimum: 1 }
+        role: { type: string }
+        provider: { type: string }
+        modelId: { type: string }
     StopThreadRecoveryRequest:
       type: object
       required: [id, revision]
@@ -24759,9 +24848,10 @@ components:
       description: |
         工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
         同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
-      required: [id, revision, phase, reason, provider, model, since, attempt, maxAttempts, wakeAttempts, actions]
+      required: [id, entryId, revision, phase, reason, provider, model, since, attempt, maxAttempts, wakeAttempts, actions]
       properties:
         id: { type: string }
+        entryId: { type: string, description: 原失败消息在主会话里的条目标识 }
         revision: { type: integer, format: int64 }
         phase:
           type: string

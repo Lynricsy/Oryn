@@ -16,7 +16,7 @@ type recoveryBatch struct {
 
 // ingestRecovery 与主文件的游标、叶子一起提交。普通消息开启新活动；自动接续中的退叶、
 // 工具调用和顾问回音都不是结束。不能因为重试后的失败换了消息 ID 而重新获得整份等待预算。
-func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, batch recoveryBatch, jumped bool, now int64, groupStopped *[]string) (*db.RegisterThreadRecoveryParams, error) {
+func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, batch recoveryBatch, jumped bool, now int64, groupStopped *[]string, automatic bool) (*db.RegisterThreadRecoveryParams, error) {
 	last, input, answered := batch.last, batch.input, batch.answered
 	old, err := q.GetThreadRecovery(ctx, t.id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -58,6 +58,12 @@ func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, 
 					return nil, err
 				}
 			}
+			return nil, q.ForgetThreadRecovery(ctx, t.id)
+		}
+		return nil, nil
+	}
+	if !automatic {
+		if old.DueAt != nil {
 			return nil, q.ForgetThreadRecovery(ctx, t.id)
 		}
 		return nil, nil

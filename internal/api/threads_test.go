@@ -109,6 +109,45 @@ func (e *threadsEnv) do(method, path string, body any) (int, []byte) {
 	return resp.StatusCode, b
 }
 
+func TestRecoverySettingsOwnerOnly(t *testing.T) {
+	e := newThreadsEnv(t)
+	require.NoError(t, e.st.Q.CreateOwner(t.Context(), db.CreateOwnerParams{DisplayName: "owner", UserHandle: []byte("a"), CreatedAt: 1}))
+	require.NoError(t, e.svc.ConfigureRecovery(t.Context(), quota.New(quota.Config{})))
+	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
+	const settings = "/api/v1/settings/quota-recovery"
+	const base = "/api/v1/threads/T-0193a1b2-0000-7000-8000-00000000a004/recovery/"
+	do := func(p auth.Principal, method, path, body string, status int) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), method, path, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	const enable = `{"enabled":true}`
+	const disable = `{"enabled":false}`
+	for _, p := range []auth.Principal{{Kind: auth.KindToken}, {Kind: auth.KindWeb, Recovery: true}, {Kind: auth.KindAssistant, ID: "bot"}, {Kind: auth.KindAssistant, ID: "coord"}, {Kind: auth.KindAssistant, ID: "thread"}} {
+		do(p, "GET", settings, "", 403)
+		do(p, "PUT", settings, enable, 403)
+		for _, op := range []string{"role", "retry"} {
+			do(p, "POST", base+op, "{}", 403)
+		}
+	}
+	device := auth.Principal{Kind: auth.KindDevice}
+	web := auth.Principal{Kind: auth.KindWeb}
+	require.JSONEq(t, disable, do(device, "GET", settings, "", 200))
+	do(web, "PUT", settings, "{}", 400)
+	require.JSONEq(t, enable, do(web, "PUT", settings, enable, 200))
+	require.JSONEq(t, enable, do(device, "GET", settings, "", 200))
+	do(device, "POST", base+"role", `{"id":"r","revision":1,"role":"a","provider":"p","modelId":"m"}`, 400)
+	do(device, "POST", base+"retry", `{"id":"r"}`, 400)
+	require.JSONEq(t, disable, do(device, "PUT", settings, disable, 200))
+	got, err := e.st.Reader().OwnerQuotaRecovery(t.Context())
+	require.NoError(t, err)
+	require.Zero(t, got)
+}
+
 func TestLoginRecoveryAPI(t *testing.T) {
 	e := newThreadsEnvWith(t, threads.Config{RecoveryQuota: quota.New(quota.Config{})})
 	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
@@ -183,8 +222,11 @@ func TestStopThreadRecovery(t *testing.T) {
 	require.Equal(t, "recovery_changed", stop(device, `{"id":"r","revision":1}`, 409))
 	stop(device, valid, 204)
 	require.Equal(t, "recovery_gone", stop(device, valid, 409))
-	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at,sent_at)
-		VALUES (?,'r2',3,'m','failed','lab','m','resuming','quota',1,2,2)`, id)
+	history, err := e.st.Reader().GetRecoveryCard(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, "owner_stopped", history.Reason)
+	require.Nil(t, history.DueAt)
+	_, err = e.st.DB.Exec(`UPDATE thread_recoveries SET id='r2',revision=3,phase='resuming',reason='quota',due_at=2,sent_at=2 WHERE thread_id=?`, id)
 	require.NoError(t, err)
 	require.Equal(t, "recovery_sent", stop(device, `{"id":"r2","revision":3}`, 409))
 	row, err := e.st.Reader().GetThreadRecovery(t.Context(), id)

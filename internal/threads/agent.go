@@ -271,6 +271,7 @@ func (a *agentConn) close() {
 
 // pendingCmd 是已注入 id、等待应答的命令。
 type pendingCmd struct {
+	selectRecovery          *apigen.StopThreadRecoveryRequest
 	cmdType                 string
 	checkRecovery, tookOver bool
 	credentialProvider      string
@@ -1590,7 +1591,7 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	switch env.Type {
 	case "agent_start":
 		t.settled, t.resettle, t.began = false, false, true
-		if s.cfg.RecoveryQuota != nil && t.kind == KindWork {
+		if s.RecoveryEnabled() && t.kind == KindWork {
 			if err := s.st.Q.MarkRecoveryActivity(ctx, t.id); err != nil {
 				slog.Warn("记录额度接续活动失败", "thread", t.id, "err", err)
 			}
@@ -2607,7 +2608,7 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 	}
 	// 人和助手发起的停止只停带来的那个回合（同样先于认领）；控制面自己的中止不带标识
 	var stop *stopBind
-	recoverable := s.cfg.RecoveryQuota != nil && t.kind == KindWork
+	recoverable := s.RecoveryEnabled() && t.kind == KindWork
 	checkRecovery := recoverable && !bound && replacesRecovery(cmdType)
 	if recoverable && messageCommands[cmdType] {
 		var m struct{ Message *string }

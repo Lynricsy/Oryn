@@ -1857,6 +1857,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/{id}/recovery/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 仅从这张卡换角色或模型，确认成功后立即安排这一轮
+         * @description 旧卡返回 409，角色不可用为 model_unavailable，未收到确认是 model_switch_failed。不会沿用原定时。后续启动失败看卡片状态。
+         */
+        post: operations["selectRecoveryRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}/recovery/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 主人按眼前这一代手动重试，可能重放工具，须先确认 */
+        post: operations["retryThreadRecovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/recovery/stop": {
         parameters: {
             query?: never;
@@ -5612,6 +5653,24 @@ export interface paths {
          * @description 尚未初始化所有者 → 409。下一条完成通知起生效。
          */
         put: operations["putNotificationSummarySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/quota-recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 额度恢复后是否自动接着做（全局，默认关） */
+        get: operations["getQuotaRecoverySettings"];
+        /** 仅主人可改。关掉会停下未发出的等待，再开不自动恢复旧任务 */
+        put: operations["putQuotaRecoverySettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -15454,6 +15513,10 @@ export interface components {
         AiDataConsentUpdate: {
             recipientIds: string[];
         };
+        QuotaRecoverySettings: {
+            /** @default false */
+            enabled: boolean;
+        };
         AgentAutoResumeSettings: {
             /**
              * @description issue #9：回合中途 agent 进程崩溃、orbd 自动重启后，是否接着把被打断的一轮跑完（每轮至多一次；缺省开启）。
@@ -19888,6 +19951,15 @@ export interface components {
             action: "continue" | "dismiss";
             items: components["schemas"]["LoginRecovery"][];
         };
+        /** @description role 与 provider + modelId 二选一 */
+        RecoveryRoleRequest: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            role?: string;
+            provider?: string;
+            modelId?: string;
+        };
         StopThreadRecoveryRequest: {
             /** @description 当前 Thread.recovery.id */
             id: string;
@@ -19903,6 +19975,8 @@ export interface components {
          */
         ThreadRecovery: {
             id: string;
+            /** @description 原失败消息在主会话里的条目标识 */
+            entryId: string;
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
@@ -29775,6 +29849,56 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    selectRecoveryRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description 已换好并安排启动，不代表模型已经应答 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    retryThreadRecovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ThreadIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopThreadRecoveryRequest"];
+            };
+        };
+        responses: {
+            /** @description 已受理手动重试 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     stopThreadRecovery: {
         parameters: {
             query?: never;
@@ -34939,6 +35063,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationSummarySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getQuotaRecoverySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前开关 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaRecoverySettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putQuotaRecoverySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotaRecoverySettings"];
+            };
+        };
+        responses: {
+            /** @description 保存后的设置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaRecoverySettings"];
                 };
             };
             default: components["responses"]["Error"];

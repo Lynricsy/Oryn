@@ -51,7 +51,9 @@ func (a *resultActivity) frame(h *frameHead, frame []byte) {
 			return
 		}
 		// 失败帧可能先于转录到达，紧跟的 idle、prompt_result(error) 都不能结算。
-		var end struct{ Messages []struct{ Role, StopReason string } }
+		var end struct {
+			Messages []struct{ Role, StopReason string }
+		}
 		if json.Unmarshal(frame, &end) == nil {
 			for i := len(end.Messages) - 1; i >= 0; i-- {
 				if m := end.Messages[i]; m.Role == "assistant" {
@@ -228,10 +230,18 @@ func (t *thread) cancelWaitingResult(ctx context.Context, q *db.Queries) error {
 	return nil
 }
 
-func (s *Service) cancelRecoveryLocked(ctx context.Context, t *thread, q *db.Queries) error {
+func (s *Service) cancelRecoveryLocked(ctx context.Context, t *thread, q *db.Queries, stopped bool) error {
 	cancel := func(q *db.Queries) error {
-		if err := q.ForgetThreadRecovery(ctx, t.id); err != nil {
+		reason := "owner_took_over"
+		if stopped {
+			reason = "owner_stopped"
+		}
+		n, err := q.MarkRecoveryHistory(ctx, db.MarkRecoveryHistoryParams{ThreadID: t.id, Reason: reason})
+		if err != nil {
 			return err
+		}
+		if n == 0 {
+			return q.ForgetThreadRecovery(ctx, t.id)
 		}
 		return t.cancelWaitingResult(ctx, q)
 	}
@@ -245,7 +255,7 @@ func (s *Service) cancelRecoveryLocked(ctx context.Context, t *thread, q *db.Que
 // 核对额度后可能直接停下，没有第二次线程状态变化。只删除同一活动尚未结算的失败。
 const stoppedResult = `r.active_from IS NOT NULL AND EXISTS (
  SELECT 1 FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
- WHERE h.thread_id=r.thread_id AND h.phase='stopped' AND t.state IN ('idle','error'))`
+ WHERE h.thread_id=r.thread_id AND h.phase='stopped' AND h.reason NOT IN ('owner_stopped','owner_took_over','disabled') AND t.state IN ('idle','error'))`
 
 // StartResults 在开放客户端连接前调用。重启时只补上次事务已登记的收尾，不用旧转录猜测换叶、出错或静默的活动。
 func (s *Service) StartResults(ctx context.Context, excerpt func(string) string, sample resultSampler, changed func(string), backTag string) error {
