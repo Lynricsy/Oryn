@@ -19718,6 +19718,7 @@ export interface components {
             /** @description 处于 `idle` 的子线程数量 */
             childDoneCount?: number;
             error?: components["schemas"]["ThreadError"];
+            recovery?: components["schemas"]["ThreadRecovery"];
             /**
              * @description 线程 `working` 时 agent 最近一次工具调用的意图（工具调用的 `i` / `intent` 参数，缺省时取 path / pattern / command 摘要），
              *     单行、至多 120 字符；只在内存中维护（不落库，控制面重启后为空），离开 `working` 即省略。变化时随 index.patch 推送
@@ -19821,6 +19822,39 @@ export interface components {
             intent?: string;
             /** @description 嵌套派发时派出它的子 agent 的 id；根上省略 */
             parentSubagentId?: string;
+        };
+        /**
+         * @description 工作线程当前的模型失败和恢复进度。等待不算完成、出错或等待主人作答。未启用或没有记录时整个字段省略。
+         *     同一次失败以 id 标识，进度变化时 revision 增加。展示用的窗口名不可转交模型。
+         */
+        ThreadRecovery: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            /** @enum {string} */
+            phase: "checking" | "waiting" | "queued" | "resuming" | "stopped";
+            /**
+             * @description quota 额度用完，quota_unknown 读数不确定，weekly 周窗，too_late 超过一天，no_reset 不知道恢复时间，
+             *     signed_out 登录失效，unreadable 反代额度权限失效，balance 余额不足，model_error 其他模型失败，
+             *     unsafe_retry 不能确认不会重放工具。未知值只提供 actions 明示的操作。
+             */
+            reason: string;
+            provider: string;
+            model: string;
+            role?: string;
+            /** @description 同一份额度的分组标识，不是账号名 */
+            groupId?: string;
+            window?: components["schemas"]["QuotaStatusWindow"];
+            since: components["schemas"]["TimestampMs"];
+            resumeAt?: components["schemas"]["TimestampMs"];
+            checkAt?: components["schemas"]["TimestampMs"];
+            /** @description 已尝试的恢复轮数，重读额度和唤醒不计入 */
+            attempt: number;
+            maxAttempts: number;
+            wakeAttempts: number;
+            wakeReason?: string;
+            /** @description 主人可选的操作，未识别的值忽略 */
+            actions: ("stop_waiting" | "change_role" | "login" | "settings" | "retry" | "wait")[];
         };
         /**
          * @description `state=error` 的原因（均可 `POST threads/{id}/wake` 重试）：

@@ -294,6 +294,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	out := make([]ingested, 0, len(parsed))
 	var billed []db.InsertUsageBillingParams
 	var bounds [4]resultBoundary
+	var latest *ParsedEntry
+	var checking *db.RegisterThreadRecoveryParams
+	trackRecovery := s.cfg.RecoveryQuota != nil && main && resending == nil && t.kind == KindWork && !t.hidden && !t.main && t.archivedAt == nil
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
 			resentSeq = resending.seq
@@ -424,6 +427,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				ownerSkill = ok && !transcript.IsAutomatedPrompt(args)
 			}
 			if isNew && (pe.Type == "message" || ownerSkill) {
+				if trackRecovery && !synthetic && !pe.OffBranch {
+					latest = pe
+				}
 				ts := now
 				if pe.TS != nil {
 					ts = *pe.TS
@@ -467,6 +473,22 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 			}
 		}
+		// 只登记新写入主会话的最后一条失败。重发历史、切回旧分支或仅有辅助记账行都不能启动旧任务。
+		if trackRecovery && (latest != nil || leafJumped) {
+			var reg *db.RegisterThreadRecoveryParams
+			if !leafJumped && latest.failedAssistant {
+				reg = recoveryFailureParams(t, p.File, latest, now)
+			}
+			if reg == nil {
+				if err := q.ForgetThreadRecovery(ctx, t.id); err != nil {
+					return err
+				}
+			} else if n, err := q.RegisterThreadRecovery(ctx, *reg); err != nil {
+				return err
+			} else if n > 0 && reg.Phase == string(apigen.RecoveryChecking) {
+				checking = reg
+			}
+		}
 		if lastMsg != nil {
 			if err := q.TouchThreadLastMessage(ctx, db.TouchThreadLastMessageParams{LastMessageAt: lastMsg, LastPromptAt: lastPrompt, ID: t.id}); err != nil {
 				return err
@@ -487,6 +509,9 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
+	}
+	if checking != nil {
+		s.go_(func(ctx context.Context) { s.checkInitialRecovery(ctx, t, *checking) })
 	}
 	s.writeBilling(ctx, orbID, billed)
 

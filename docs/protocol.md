@@ -7843,6 +7843,16 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - 账号的 `models` 是这份额度给哪些模型 id 用，`auto` 是能自动对上的绑定；只算某些模型的窗口也有 `models`。`provider-logins` 的窗口、`antigravity` 的额度组同样带 `models`。都由控制面 `internal/quota` 判断，网页不自己算。
 - 响应头读到的额度记在内存里，隔一会儿存一次最近的，控制面重启后先显示存着的；七天没有新的就不列。
 
+## 工作线程的额度恢复记录（第一批，默认关闭）
+
+`0209_thread_recoveries.sql` 每个工作线程只记当前一次失败。只登记新写入的主会话消息，不回填历史，不占用线程定时。此批正式服务不启用登记、调度或自动投递，不新增用户设置。模拟服务可设置 `localStorage["oryn.mock.recovery"]` 为 `waiting` 或 `stopped` 后刷新查看样例，移除后恢复默认。
+
+- 单条、列表和 `index.patch` 中的 `Thread.recovery` 都可省略。它和 `Thread.error` 不同：后者只表示机器或 agent 的故障，模型请求出错时没有它是正常的。不改变原 `state` 枚举，不用 `working` 代替等待。
+- `id` 标识本次登记，`revision` 随进度递增；`phase` 为 `checking`（核对）、`waiting`（等额度）、`queued`（排队）、`resuming`（接续中）、`stopped`（要主人处理）。`reason` 和 `actions` 给出停因与下一步，未知动作忽略。等额度不是出错、做完或等待回答。
+- `provider/model/role?` 为原模型和角色，`window?` 同额度接口，`groupId?` 只用来归组。窗口名和范围只作纯文本，不交给模型。`since`、`resumeAt?`、`checkAt?` 是毫秒时间戳，重查时间不是恢复承诺。`attempt/maxAttempts` 是恢复轮数和上限；唤醒次数和失败原因单列 `wakeAttempts/wakeReason?`。
+- 只按 `quota.Service.Status` 判订阅额度。周窗即使还差几分钟也停下；累计自动等待不超过 24 小时。`unknown` 有 `checkAt` 时按时再查；登录失效去登录。反代后来失去读取权限、已有确定恢复时间的例外见 `relay-quota.md`。
+- 只有当前 Core 的 `get_state` 明确返回 `supportsRetryWithoutToolReplay: true`，自动接续才能使用 `retry` 的 `replayTools: false`。旧 Core 不认参数，末尾工具有失败或结果不全时必须停下，不试发。禁止重放只针对旧工具调用，不限制模型提出新调用。若上游收到请求后进程崩溃，重新请求仍可能重复计费。
+
 ## 换人查
 
 一个线程做完后，由另一个模型在一次性的环境里检查，给出「没问题」或「要改」；要改的自动退回去改，再查，至多退回两次，还不过就停下来等主人定。实现在 `internal/crosscheck`。每条线程单独打开，缺省不开。
