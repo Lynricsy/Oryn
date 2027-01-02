@@ -150,15 +150,23 @@ func (s *Service) resolveQuestion(ctx context.Context, threadID, questionID stri
 		}
 		return
 	}
-	pending, err := s.st.Q.ListPendingOwnerQuestions(ctx, threadID)
-	if err != nil {
-		slog.Warn("notify: 读取待答的提问卡失败", "thread", threadID, "err", err)
+	var open []string
+	for _, n := range sent {
+		if n.ResolvedAt == nil {
+			open = append(open, n.ID)
+		}
+	}
+	if len(open) == 0 {
 		return
 	}
-	for _, n := range sent {
-		batch := strings.Split(n.RequestID, ",")
-		if n.ResolvedAt == nil && !slices.ContainsFunc(pending, func(q db.OwnerQuestion) bool { return slices.Contains(batch, q.ID) }) {
-			s.resolve(ctx, threadID, n.RequestID, "")
+	rows, err := s.st.Reader().ListInputResolutions(ctx, open)
+	if err != nil {
+		slog.Warn("notify: 读取提问卡结局失败", "thread", threadID, "err", err)
+		return
+	}
+	for _, row := range rows {
+		if row.Outcome != "pending" {
+			s.resolve(ctx, threadID, row.RequestID, apigen.WsServerNotificationsResolvedReason(row.Outcome))
 		}
 	}
 }

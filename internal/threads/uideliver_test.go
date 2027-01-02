@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/Lynricsy/Oryn/internal/agentlink"
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/link"
 )
 
@@ -210,10 +211,13 @@ func TestAnswerCutMidSubmit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sc := newAnswerScene(t)
+			o := &recObserver{}
+			sc.s.AddObserver(o)
 			sent := sc.answerAsync(sc.th, "key-first", answerFrame)
 			n, _ := sc.readAnswer()
 			noAnswerYet(t, sent)
 			assert.Empty(t, sc.uiResolved())
+			assert.Empty(t, o.snapshot().reasons)
 			sc.cut()
 
 			rx := uint64(0)
@@ -234,8 +238,10 @@ func TestAnswerCutMidSubmit(t *testing.T) {
 			assertNoAnswerOn(t, sc.in)
 			if tc.code == "" {
 				assert.Equal(t, []string{"ui-1"}, sc.uiResolved())
+				assert.Equal(t, []apigen.WsServerNotificationsResolvedReason{apigen.ResolutionAnswered}, o.snapshot().reasons)
 			} else {
 				assert.Empty(t, sc.uiResolved())
+				assert.NotContains(t, o.snapshot().reasons, apigen.ResolutionAnswered)
 				// 它退出前可能已经照做：再点也不能说「没有执行」
 				sc.agentStatus(sc.th, "ready")
 				sc.answerState(false)
