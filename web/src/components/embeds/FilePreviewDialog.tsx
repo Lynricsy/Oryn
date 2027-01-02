@@ -36,7 +36,7 @@ export default function FilePreviewDialog({
 				</a>
 			}
 		>
-			<div className="-mx-5 h-[65dvh] border-border border-y">
+			<div className="-mx-(--dialog-x) h-[65dvh] border-border border-y">
 				<FileViewer source={source} path={name} readOnly />
 			</div>
 		</Dialog>

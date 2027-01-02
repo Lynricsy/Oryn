@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	applyDeviceCorners,
 	applyDeviceGeometry,
+	applyFloatCorners,
 	concentricRadius,
+	floatCorner,
 	installDeviceCorners,
 	viewportCornerRadii,
 } from "./device-corners";
@@ -128,17 +130,25 @@ describe("applyDeviceCorners / installDeviceCorners", () => {
 			["top", "right", "bottom", "left"].map((k) =>
 				el.style.getPropertyValue(`--host-safe-${k}`),
 			);
-		applyDeviceGeometry(el, {
-			cornerRadii: R40,
-			insets: NO_INSETS,
-			safeArea: { top: 32, right: 0, bottom: 24, left: 12 },
-		});
+		applyDeviceGeometry(
+			el,
+			{
+				cornerRadii: R40,
+				insets: NO_INSETS,
+				safeArea: { top: 32, right: 0, bottom: 24, left: 12 },
+			},
+			"android",
+		);
 		expect(readSafe()).toEqual(["32px", "0px", "24px", "12px"]);
-		applyDeviceGeometry(el, {
-			cornerRadii: R40,
-			insets: { ...NO_INSETS, bottom: 280 },
-			safeArea: { top: 32, right: 0, bottom: 0, left: 12 },
-		});
+		applyDeviceGeometry(
+			el,
+			{
+				cornerRadii: R40,
+				insets: { ...NO_INSETS, bottom: 280 },
+				safeArea: { top: 32, right: 0, bottom: 0, left: 12 },
+			},
+			"android",
+		);
 		expect(readSafe()).toEqual(["32px", "0px", "0px", "12px"]);
 		expect(vars(el)).toEqual(["40px", "40px", "0px", "0px"]);
 	});
@@ -158,6 +168,74 @@ describe("applyDeviceCorners / installDeviceCorners", () => {
 		expect(parseGeometry({ cornerRadii: R40, insets: NO_INSETS })).toEqual({
 			cornerRadii: R40,
 			insets: NO_INSETS,
+		});
+	});
+});
+
+describe("浮着的弹窗跟着屏幕的角", () => {
+	const all = (r: number) => ({ tl: r, tr: r, bl: r, br: r });
+	const apply = (
+		g: DeviceGeometry,
+		platform: "android" | "ios",
+		el = document.createElement("div"),
+	) => {
+		applyFloatCorners(el, g, platform, true);
+		const v = (k: string) => el.style.getPropertyValue(k);
+		return {
+			fit: el.hasAttribute("data-float-fit"),
+			left: v("--float-rl"),
+			right: v("--float-rr"),
+			shape: v("--float-sl"),
+			side: v("--float-side"),
+			el,
+		};
+	};
+
+	it("安卓是圆弧减 8；iPhone 用自己的曲线，不认 corner-shape 时退成圆弧；直角屏没有", () => {
+		expect(floatCorner(40, "android", true)).toEqual({
+			radius: 32,
+			shape: "round",
+		});
+		expect(floatCorner(55, "ios", true)?.radius).toBeCloseTo(59.22);
+		expect(floatCorner(55, "ios", true)?.shape).toBe("superellipse(1.41)");
+		expect(floatCorner(55, "ios", false)).toEqual({
+			radius: 1.01 * 47,
+			shape: "round",
+		});
+		expect(floatCorner(12, "android", true)).toBeNull();
+	});
+
+	it("屏幕越圆按钮越往里让；键盘顶上来、按键栏、直角屏都清掉，回到弹窗自己的角", () => {
+		const open = apply({ cornerRadii: all(62), insets: NO_INSETS }, "ios");
+		expect(open).toMatchObject({ fit: true, left: "68.0px", side: "22px" });
+		for (const g of [
+			{ cornerRadii: all(62), insets: { ...NO_INSETS, bottom: 300 } },
+			{
+				cornerRadii: all(40),
+				insets: NO_INSETS,
+				safeArea: { ...NO_INSETS, bottom: 48 },
+			},
+			{ cornerRadii: all(0), insets: NO_INSETS },
+		])
+			expect(apply(g, "android", open.el)).toMatchObject({
+				fit: false,
+				left: "",
+				right: "",
+				shape: "",
+				side: "",
+			});
+	});
+
+	it("折叠屏合上时靠铰链那侧是直角：那一侧用弹窗自己的，另一侧照样跟着屏幕", () => {
+		const r = apply(
+			{ cornerRadii: { tl: 4, tr: 55, bl: 4, br: 55 }, insets: NO_INSETS },
+			"ios",
+		);
+		expect(r).toMatchObject({
+			fit: true,
+			left: "var(--r-xl)",
+			right: "59.2px",
+			shape: "superellipse(1.6)",
 		});
 	});
 });
