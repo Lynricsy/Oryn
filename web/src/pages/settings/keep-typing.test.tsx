@@ -89,7 +89,7 @@ const setting = (el: ReactNode) => ["/s", "/s", el] as const;
 function saveButton(from: Element): HTMLButtonElement {
 	for (let el = from.parentElement; el; el = el.parentElement) {
 		const found = [...el.querySelectorAll("button")].find((b) =>
-			/^(保存|添加|导入|加入|加)/.test(
+			/^(保存|添加|导入|加入|加)(?!.*的说明$)/.test(
 				(b.getAttribute("aria-label") ?? b.textContent ?? "").trim(),
 			),
 		);

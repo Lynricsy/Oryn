@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { Card } from "../../components/ui/data";
-import { ProjectEditor } from "./ProjectEditor";
+import { ProjectCreateForm } from "./ProjectCreateForm";
 import { ProjectShell } from "./ProjectShell";
 
 export function ProjectCreatePage(): ReactNode {
@@ -12,8 +12,7 @@ export function ProjectCreatePage(): ReactNode {
 	return (
 		<ProjectShell crumbs={[{ label: t("projects.new") }]}>
 			<Card>
-				<ProjectEditor
-					section="create"
+				<ProjectCreateForm
 					onSaved={(p) => navigate(`/projects/${p.id}`, { replace: true })}
 					onCancel={() => navigate("/projects")}
 				/>

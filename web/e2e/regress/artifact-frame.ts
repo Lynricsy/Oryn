@@ -9,12 +9,14 @@ export async function frameClickable(page: Page) {
 	const frame = page.getByTestId("artifact-frame");
 	await expect(frame).not.toHaveAttribute("inert");
 	await painted(page);
-	// 去掉 `inert` 之后，浏览器要等下一次合成才更新命中区域
-	await page.evaluate(twoFrames);
 }
 
-/** 等帧里当前的页面画出来。 */
+/**
+ * 等帧里当前的页面画出来，而且露在屏幕上。
+ * 第一次加载完之前帧是透明的，盖着转圈：里面的页面画好了也看不见，点击归父页面。
+ */
 export async function painted(page: Page) {
+	await expect(page.getByTestId("artifact-frame")).toHaveCSS("opacity", "1");
 	const body = page
 		.frameLocator("[data-testid=artifact-frame]")
 		.locator("body");
@@ -29,6 +31,8 @@ export async function painted(page: Page) {
 		)
 		.toBe(true);
 	await body.evaluate(twoFrames);
+	// 帧露出来、去掉 `inert` 之后，浏览器要等下一次合成才更新命中区域
+	await page.evaluate(twoFrames);
 }
 
 const twoFrames = () =>

@@ -294,6 +294,11 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	out := make([]ingested, 0, len(parsed))
 	var billed []db.InsertUsageBillingParams
 	var bounds [4]resultBoundary
+	var latest *ParsedEntry
+	var newInput, answered bool
+	var checking *db.RegisterThreadRecoveryParams
+	var groupStopped []string
+	trackRecovery := s.cfg.RecoveryQuota != nil && main && resending == nil && t.kind == KindWork && !t.hidden && !t.main && t.archivedAt == nil
 	err := s.st.BatchTx(ctx, len(parsed), func(q *db.Queries) error {
 		if resending != nil {
 			resentSeq = resending.seq
@@ -409,6 +414,8 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 					next := orEmptyLeaf(pe.ActiveLeaf)
 					if !eqPtr(next, leaf) {
 						leafJumped = true
+						// 只看最后一次切换之后的新失败，批次边界不能改变是否登记。
+						latest, answered = nil, false
 						jumped = append(jumped, *next)
 					}
 					leaf = next
@@ -424,6 +431,13 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				ownerSkill = ok && !transcript.IsAutomatedPrompt(args)
 			}
 			if isNew && (pe.Type == "message" || ownerSkill) {
+				if trackRecovery && !synthetic && !pe.OffBranch {
+					newInput = newInput || pe.TurnTS != nil || ownerSkill
+					answered = answered || pe.Assistant && !pe.failedAssistant
+					if pe.Assistant || pe.TurnTS != nil || ownerSkill {
+						latest = pe
+					}
+				}
 				ts := now
 				if pe.TS != nil {
 					ts = *pe.TS
@@ -467,6 +481,13 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 				}
 			}
 		}
+		if trackRecovery && (latest != nil || leafJumped) {
+			var err error
+			checking, err = ingestRecovery(ctx, q, t, p.File, latest, leafJumped, newInput, answered, now, &groupStopped)
+			if err != nil {
+				return err
+			}
+		}
 		if lastMsg != nil {
 			if err := q.TouchThreadLastMessage(ctx, db.TouchThreadLastMessageParams{LastMessageAt: lastMsg, LastPromptAt: lastPrompt, ID: t.id}); err != nil {
 				return err
@@ -487,6 +508,22 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	}
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
+	}
+	if len(groupStopped) > 0 {
+		s.go_(func(ctx context.Context) {
+			for _, id := range groupStopped {
+				s.publishParent(ctx, id)
+			}
+		})
+	}
+	if checking != nil && !recoveryBusy(t) {
+		s.go_(func(ctx context.Context) {
+			r := db.ThreadRecovery{ThreadID: t.id, ID: checking.ID, Revision: 1, File: checking.File, EntryID: checking.EntryID, Provider: checking.Provider, Model: checking.Model, Since: checking.Since}
+			w := recoveryWorker{s: s, now: s.now}
+			if err := w.checkInitialRecovery(ctx, t, r); err != nil && ctx.Err() == nil {
+				slog.Warn("核对首次额度失败", "thread", t.id, "err", err)
+			}
+		})
 	}
 	s.writeBilling(ctx, orbID, billed)
 

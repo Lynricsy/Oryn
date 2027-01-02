@@ -4271,30 +4271,20 @@
 	},
 	"projects": {
 		"baseBranch": "Base branch",
-		"defaultOrbType": "Default orb type",
-		"defaultProvider": "Default node",
 		"deleteConfirm": "Delete project {{name}}?",
 		"description": "Short description",
 		"empty": "No projects yet.",
-		"gitAuthorEmail": "Commit author email (override)",
-		"gitAuthorName": "Commit author name (override)",
-		"gitHint": "Identity for git commits in this project's orbs; leave empty to use the global Git identity (Settings → Git & GitHub). Fill in both or neither.",
-		"gitPairError": "Fill in both the git author name and email, or leave both empty.",
-		"inherit": "Inherit default",
 		"name": "Name",
 		"new": "New project",
 		"noRepo": "No repository",
 		"repoUrl": "Repository URL",
 		"resumeScript": "Resume script",
-		"setupHint": "Runs in the repository the first time an orb is created.",
 		"setupScript": "Setup script",
 		"shallowClone": "Shallow clone",
 		"icon": "Project icon",
 		"iconAuto": "Auto",
 		"iconAutoHint": "Don't pick an icon; use the one from the first thread's title card, else the name's first letter.",
 		"title": "Projects",
-		"defaultBrowserProfile": "Default browser profile",
-		"defaultBrowserProfileHint": "New threads in this project load it by default (you can change it when starting a thread).",
 		"schedules": "Schedules",
 		"newSchedule": "New schedule",
 		"noSchedules": "This project has no schedules yet."
@@ -5748,10 +5738,6 @@
 			"auto": "automatic",
 			"manual": "manual"
 		},
-		"repoScript": "Script in repo: {{value}}",
-		"repoScriptYes": "yes",
-		"repoScriptNo": "no",
-		"repoScriptUnknown": "unknown (no setup run yet)",
 		"diag": {
 			"projectScript": "The project {{phase}} script",
 			"repoScript": "{{path}}",
@@ -11720,18 +11706,17 @@
 			"secrets": "Secrets & env vars"
 		},
 		"general": "General",
-		"envForm": "Defaults and scripts",
 		"danger": "Danger zone",
 		"archive": "Archive project",
-		"archiveHint": "Hide it from the sidebar and stop its GitHub hook, warm orbs, schedules and triggers. Threads are kept; unarchive any time.",
-		"archiveHintHosted": "Hide it from the sidebar, stop its warm orbs, schedules and triggers, and make the hosted repository read-only. Threads are kept; unarchive any time.",
+		"archiveHint": "Webhooks, warm orbs, schedules and triggers stop. Threads stay, and you can unarchive anytime",
+		"archiveHintHosted": "Warm orbs, schedules and triggers stop, and the hosted repository becomes read-only. Threads stay, and you can unarchive anytime",
 		"archiveConfirm": "Archive project {{name}}?",
 		"archiveConfirmBody": "Its GitHub hook is released, warm orbs go to zero, and schedules and triggers stop. Threads are untouched and you can still start threads in it. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
 		"archiveConfirmBodyHosted": "Warm orbs go to zero, schedules and triggers stop, and the hosted repository becomes read-only. Threads are untouched. Its memory is still processed in the background; to stop that, turn memory off in project settings first.",
-		"unarchiveHint": "The project returns to the sidebar and its schedules and triggers take effect again.",
+		"unarchiveHint": "Back in the sidebar, with schedules and triggers running again",
 		"delete": "Delete project",
-		"deleteHint": "Threads are kept but leave the project; its schedules, agent config and project memory are deleted for good.",
-		"deleteHintHosted": "Threads are kept but leave the project; the hosted repository (all branches, tags and commits), its webhook, schedules, agent config and project memory are deleted for good.",
+		"deleteHint": "Schedules, Agent config and project memory are deleted for good. Threads stay but no longer belong to this project",
+		"deleteHintHosted": "The hosted repository (all branches, tags and commits), webhook, schedules, Agent config and project memory are deleted for good. Threads stay but no longer belong to this project",
 		"memory": {
 			"title": "Project memory",
 			"archived": "Archiving doesn't change the memory switch: if it was on, stored memories are still processed in the background and sent to models. To stop that, unarchive, turn memory off, then archive again, or use the master switch."
@@ -11751,8 +11736,7 @@
 		},
 		"untrusted": {
 			"title": "Credentials for externally triggered threads",
-			"intro": "Threads created by access tokens and webhooks (and the child threads they start) are driven by outside input. By default they get none of your credentials: only models, GitHub through the Agent account and this project's hosted repository. Checked items are injected into those threads' orbs, and the thread content may be readable from outside, so check only what is needed. The egress proxy applies changes immediately; environment variables and Git hosts take effect at the orb's next setup or wake.",
-			"memory": "Owner memory",
+			"memory": "Your memory",
 			"kinds": {
 				"env": "Global environment secrets",
 				"project_env": "This project's environment variables",
@@ -11760,7 +11744,16 @@
 				"proxy_secret": "Proxy-mode secrets",
 				"mcp": "MCP servers",
 				"memory": "Memory"
-			}
+			},
+			"pick": "Choose…",
+			"none": "None given",
+			"givenRisk": "Externally triggered threads get these, and they may leak",
+			"pickTitle": "Credentials for externally triggered threads",
+			"risk": "Checked items go to threads started by access tokens and webhooks, and to the threads they start. Outsiders may see the content.",
+			"when": "Proxy secrets apply right away. Environment variables and Git tokens apply the next time the orb starts.",
+			"give_one": "Give {{count}}",
+			"give_other": "Give {{count}}",
+			"giveNone": "Give none"
 		},
 		"keywords": {
 			"overview": "basics icon repository delete",
@@ -11771,6 +11764,38 @@
 			"schedules": "cron",
 			"ssh": "hosts",
 			"secrets": "env variables tokens"
+		},
+		"newThreads": "New threads",
+		"fields": {
+			"description": "Description",
+			"descriptionHint": "One line, optional",
+			"nameRequired": "Name is required",
+			"repo": "Repository",
+			"signature": "Commit author",
+			"signatureOwn": "Custom",
+			"signaturePair": "Fill in both name and email",
+			"gitName": "Name",
+			"gitEmail": "Email",
+			"followGlobal": "Global",
+			"where": "Runs on",
+			"provider": "Node",
+			"orbType": "Size",
+			"defaultType": "Default size",
+			"profile": "Browser Profile",
+			"profileTip": "New threads start signed in with it. You can switch when starting a thread.",
+			"profileNone": "None",
+			"fromSnapshot": "Start from snapshot",
+			"fromSnapshotTip": "Skips setup: starts from a prepared snapshot, then updates to the latest commit. A snapshot is used for up to 72 hours.",
+			"warm": "Warm orbs",
+			"warmTip": "Started ahead of time, so new threads use them right away. The total across projects is capped by pool.max_total, 2 by default.",
+			"warmNote": "Each one keeps using memory",
+			"warmDec": "One fewer",
+			"warmInc": "One more",
+			"shallowTip": "Fetches only recent commits. Faster to clone, but older history is not available locally.",
+			"scripts": "Scripts",
+			"repoScript": "Also in the repository",
+			"setupScriptHint": "Runs in the repository on first start, e.g. bun install",
+			"resumeScriptHint": "Runs on every wake-up, keep it fast"
 		}
 	},
 	"projectSecrets": {
@@ -11820,9 +11845,6 @@
 		"bulkFailed_other": "{{count}} entries weren't imported; see below"
 	},
 	"projectsPage": {
-		"environment": "Environment setup",
-		"noSetupRun": "No setup runs yet.",
-		"openThread": "Open thread",
 		"services": "Services",
 		"notFound": "This project doesn't exist or was deleted.",
 		"empty": "No projects yet. A project ties a repo to its environment and scripts.",
@@ -12724,79 +12746,14 @@
 		}
 	},
 	"accel": {
-		"cardTitle": "Snapshots & warm orbs",
-		"snapshotsToggle": "Project snapshots",
-		"snapshotsHint": "An orb with setup done is saved as a snapshot; later orbs boot from it and skip setup (resume still runs and the repo moves to the latest base commit). A background build orb keeps the snapshot in step with the base branch; if the control plane has prebuilds turned off, this project's orbs create it after their first successful setup instead. One lineage is reused for at most 72 hours.",
-		"warmOrbs": "Warm orbs",
-		"warmHint": "Orbs started ahead of time with setup already done; new threads claim one and skip the boot wait. How many orbs can be warm at once across all projects is set by the control plane's pool.max_total (2 by default); extra requests wait their turn. Every warm orb stays resident and uses memory.",
-		"warmDec": "Fewer warm orbs",
-		"warmInc": "More warm orbs",
-		"snapshots": "Project snapshots",
-		"snapshotsOff": "Project snapshots are off for this project: every new orb runs setup from the base image.",
-		"snapshotsEmpty": "No snapshots yet. While the project gets new threads, one is built in the background on the base branch (with prebuilds turned off on the control plane, this project's first successful orb setup creates it).",
-		"col": {
-			"type": "Type",
-			"state": "State",
-			"commit": "Commit",
-			"age": "Lineage age",
-			"size": "Size",
-			"uses": "Uses",
-			"reason": "Retired because"
-		},
-		"uses": "Uses: {{count}}",
-		"state": {
-			"building": "Building",
-			"ready": "Ready",
-			"retired": "Retired"
-		},
-		"reason": {
-			"config_changed": "Project config changed",
-			"setup_changed": "Setup files changed or base rewound",
-			"expired": "Older than 72 hours",
-			"image_missing": "Image missing",
-			"refresh_failed": "Refresh failed",
-			"depth": "Too many refreshes",
-			"superseded": "Replaced by a newer snapshot",
-			"quota": "Over the space quota",
-			"manual": "Cleared manually",
-			"project_deleted": "Project deleted",
-			"provider_removed": "Node removed"
-		},
-		"clear": "Clear snapshots",
-		"clearConfirm": "Clear all ready snapshots of {{name}}?",
-		"clearConfirmBody": "The next new orb runs setup from the base image again; the snapshot images are reclaimed afterwards.",
 		"pool": {
-			"title": "Warm orbs",
-			"none": "No warm orbs right now.",
-			"pending": "No warm orb yet: one may be starting, or the project doesn't qualify right now (no new thread in 72 hours, node offline, global limit reached, or within 1 hour of a failed setup).",
 			"warming": "Warming: booting and running setup",
 			"idle": "Ready to claim: the next new thread uses it",
 			"claimed": "Claimed by a thread, refreshing",
 			"prebuild": "Prebuild: a background build orb running setup for the project snapshot; threads can't claim it"
 		},
 		"prebuild": {
-			"title": "Prebuilds",
-			"hint": "When the base branch moves, the control plane builds the snapshot ahead of time on a build orb not tied to any thread: compatible commits build incrementally on the old snapshot, and setup-related changes rebuild from the base image.",
-			"badge": "Prebuild",
-			"state": {
-				"idle": "Idle",
-				"waiting": "Waiting",
-				"building": "Building",
-				"backoff": "Backing off"
-			},
-			"stateHint": {
-				"idle": "Nothing to do",
-				"waiting": "The base moved or there is no snapshot yet; the build starts once pushes settle and the minimum interval since the last build has passed",
-				"building": "A build orb is making the new snapshot",
-				"backoff": "The last build of this commit failed; retries after the backoff or once the base moves again"
-			},
-			"col": {
-				"target": "Target commit",
-				"next": "Next build",
-				"error": "Last error"
-			},
-			"soon": "soon",
-			"nextAt": "next build {{when}}"
+			"badge": "Prebuild"
 		},
 		"warm": "Warm",
 		"docker": "Docker",
@@ -15224,13 +15181,16 @@
 		"deleteBodyBack": "The code is already back in the new environment. Only the saved copy is deleted.",
 		"deleteBodyCurrent": "Code in the environment is not affected. A new copy is saved after the next turn with changes.",
 		"toggle": "Keep unpushed code",
-		"toggleHint": "After each turn, saves an encrypted copy of unpushed commits and changes so they survive losing the environment. When off, nothing new is saved; existing copies stay until you delete them.",
-		"usage_one": "{{count}} repository saved, {{size}}",
-		"usage_other": "{{count}} repositories saved, {{size}}",
+		"usage_one": "{{count}} copy, {{size}}",
+		"usage_other": "{{count}} copies, {{size}}",
 		"deleteAll": "Delete all",
 		"deleteAllConfirm": "Delete all code saved for this project?",
 		"deleteAllBody": "This includes code not yet put back into a new environment and can't be undone. Code inside environments is not affected.",
-		"retry": "Retry"
+		"retry": "Retry",
+		"toggleTip": "After each turn, an encrypted copy of unpushed commits and changes is stored, so it survives losing the environment.",
+		"offKept": "Nothing new is stored. Existing copies stay until you delete them",
+		"offNone": "Lost if the environment goes away",
+		"deleteAllAsk": "Delete all…"
 	},
 	"crosscheck": {
 		"ship": {
@@ -15511,5 +15471,78 @@
 				"no_key": "Enter it again"
 			}
 		}
+	},
+	"settingRow": {
+		"about": "About {{title}}"
+	},
+	"saveBar": {
+		"unsaved": "Not saved",
+		"reset": "Revert",
+		"separator": ", "
+	},
+	"envNow": {
+		"title": "Now",
+		"more": "More snapshot actions",
+		"clear": "Clear snapshots…",
+		"clearConfirm": "Clear the snapshots of “{{name}}”?",
+		"clearConfirmBody": "New threads run setup again until a new snapshot is ready.",
+		"comma": ", ",
+		"seconds": "{{s}}s",
+		"minutes": "{{m}}m {{s}}s",
+		"never": "Not run",
+		"skipped": "Skipped",
+		"thread": "Thread",
+		"off": "Off",
+		"snapshots": "Snapshots",
+		"copies_one": "{{count}}",
+		"copies_other": "{{count}}",
+		"notYet": "None yet",
+		"pool": "Warm",
+		"machines_one": "{{count}}",
+		"machines_other": "{{count}}",
+		"warming_one": "{{count}} starting",
+		"warming_other": "{{count}} starting",
+		"notOn": "Off",
+		"notFilled": "Not filled yet",
+		"poolWhy": "Not filled when there has been no new thread for 72 hours, the node is offline, the global limit is reached, or setup failed within the last hour.",
+		"retired": "Retired snapshots {{count}}",
+		"row": {
+			"ready": "Ready to start",
+			"building": "Building",
+			"cold": "Needs setup",
+			"unused": "Not in use",
+			"updating": "Updating",
+			"uses_one": "used {{count}} time",
+			"uses_other": "used {{count}} times",
+			"made": "Built {{ago}}",
+			"commit": "Commit {{commit}}",
+			"updateFailed": "Update failed: {{error}}",
+			"buildFailed": "Build failed: {{error}}",
+			"next": {
+				"update": "Updates {{when}}",
+				"build": "Starts {{when}}",
+				"retry": "Retries {{when}}"
+			},
+			"soon": {
+				"update": "Updating soon",
+				"build": "Starting soon",
+				"retry": "Retrying soon"
+			}
+		},
+		"reason": {
+			"superseded": "Replaced by a newer one",
+			"config_changed": "Project settings changed",
+			"setup_changed": "Setup changed",
+			"expired": "Older than 72 hours",
+			"image_missing": "Image missing",
+			"refresh_failed": "Update failed",
+			"depth": "Too many layers",
+			"quota": "Over the space limit",
+			"manual": "Cleared by you",
+			"project_deleted": "Project deleted",
+			"provider_removed": "Node removed"
+		},
+		"setup": "Setup",
+		"resume": "Resume"
 	}
 }

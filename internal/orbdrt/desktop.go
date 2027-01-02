@@ -3,6 +3,7 @@ package orbdrt
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -106,6 +107,7 @@ type desktop struct {
 	// display 是这块屏的 X 显示（main 恒为 :1；其余屏每次从 park 拉起时重新分配）。
 	display      string
 	displayReady bool
+	displayID    string // 每次 Xvnc 启动都不同，包括 orbd 自己重启的情况
 	xvncPid      int
 	browser      apigen.OrbBrowserStatus
 	proc         *browserProc
@@ -157,6 +159,10 @@ type desktop struct {
 	launches map[string]*appLaunch // 应用 id → 未完成的启动（launching）
 
 	ctlT DeskControlTimings
+
+	clipMu sync.Mutex
+	loan   *clipLoan  // 软键盘临时借用的 CLIPBOARD（按屏）
+	held   *selection // 当前由 orbd 提供的原件，下一轮输入时可直接借用
 
 	rec *deskRecorder // 录制器（deskrecord.go）
 
@@ -688,6 +694,7 @@ func (d *desktop) runDisplayOnce(ctx context.Context) {
 	d.setBackground(ctx, env)
 	d.mu.Lock()
 	d.displayGen++
+	d.displayID = rand.Text()
 	d.mu.Unlock()
 	d.setDisplayReady(true)
 	d.maybeResume()

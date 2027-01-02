@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -114,7 +115,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	desk, err := s.o.DialDesk(ctx, orbID, k.Screen)
+	desk, err := s.o.DialDesk(ctx, orbID, k.Screen, r.URL.Query().Get("clipboard") == "1")
 	if err != nil {
 		reason := "failed"
 		var de *orbs.DeskDialError
@@ -132,15 +133,24 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer desk.Close()
 	stop := context.AfterFunc(ctx, func() { _ = desk.Close() })
 	defer stop()
+	if desk.Clipboard {
+		wctx, stop := context.WithTimeout(c.ctx, wsWriteTimeout)
+		err := c.ws.Write(wctx, websocket.MessageText, []byte("clipboard=1:"+desk.DisplayID))
+		stop()
+		if err != nil {
+			return
+		}
+	}
 	go s.pumpToClient(c, desk)
 	s.pumpToOrb(c, desk)
 }
 
 // pumpToOrb 把客户端消息写进 desk 流；每条消息记一次合并后的用户交互。
-func (s *Service) pumpToOrb(c *deskConn, desk net.Conn) {
+func (s *Service) pumpToOrb(c *deskConn, desk *orbs.DeskConn) {
 	defer c.cancel()
+	var header [4]byte
 	for {
-		_, data, err := c.ws.Read(context.Background())
+		kind, data, err := c.ws.Read(context.Background())
 		if err != nil {
 			return
 		}
@@ -151,7 +161,17 @@ func (s *Service) pumpToOrb(c *deskConn, desk net.Conn) {
 			return
 		}
 		s.o.TouchUserCoalesced(c.ctx, c.key.OrbID)
-		_, err = desk.Write(data)
+		if desk.Clipboard {
+			n := uint32(len(data))
+			if kind == websocket.MessageText {
+				n |= 1 << 31
+			}
+			binary.BigEndian.PutUint32(header[:], n)
+			_, err = desk.Write(header[:])
+		}
+		if err == nil {
+			_, err = desk.Write(data)
+		}
 		done()
 		if err != nil {
 			return

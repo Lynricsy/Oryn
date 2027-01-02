@@ -371,6 +371,7 @@ export function AskCard({
 			<div
 				ref={body}
 				data-ask-body=""
+				data-ask-rest={over ? "" : undefined}
 				onClickCapture={(e) => {
 					if (!over || (e.target as Element).closest(".ask-pic")) return;
 					e.preventDefault();

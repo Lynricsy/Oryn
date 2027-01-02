@@ -3263,14 +3263,8 @@ async function R8() {
 		await waitPath(page, `/projects/${p.id}`);
 		const main = page.locator("main");
 		await main.getByTestId("project-home").waitFor({ timeout: 15_000 });
-		await main
-			.getByText(zh.projectHome.recentThreads, { exact: true })
-			.first()
-			.waitFor({ timeout: 15_000 });
-		check(
-			true,
-			`主区是 /projects/${p.id}（项目主页，含「${zh.projectHome.recentThreads}」）`,
-		);
+		await main.getByTestId("project-recent").waitFor({ timeout: 15_000 });
+		check(true, `主区是 /projects/${p.id}（项目主页，含线程卡）`);
 		await page
 			.getByRole("button", { name: zh.projectShell.settings, exact: true })
 			.click();
