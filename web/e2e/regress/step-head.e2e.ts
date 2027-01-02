@@ -1,6 +1,7 @@
 /** 点开后的标题、头像、读数：标题占几行灰底就多高，头像不被裁、和读数一个说法，结构化的输出按整行裁。 */
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type Call, heredoc, pseudo, push, WORK } from "./fixtures/steps-stage";
+import { wheelTo } from "./wheel-to";
 
 const open = async (page: Page) => {
 	await page.addInitScript(() => localStorage.setItem("oryn.debug", "1"));
@@ -401,6 +402,9 @@ test("手机上一个包一行：用时靠右对齐，包名留住最后一段�
 	expect(Math.max(a.high, b.high)).toBeLessThan(26);
 	expect(Math.abs(a.end - b.end)).toBeLessThanOrEqual(1);
 	expect(a.whole && b.whole).toBe(true);
-	await rows.first().locator(".tv-lens-name").click();
+	// 点开以后这一行可能在输入框底下
+	const name = rows.first().locator(".tv-lens-name");
+	await wheelTo(page, name);
+	await name.click();
 	await expect.poll(async () => (await at())[0]?.high).toBeGreaterThan(30);
 });

@@ -13,6 +13,7 @@ import {
 	update,
 	WORK,
 } from "./fixtures/steps-stage";
+import { wheelTo } from "./wheel-to";
 
 test.use({ deviceScaleFactor: 1 });
 
@@ -55,7 +56,9 @@ const open = async (page: Page) => {
 };
 const card = (page: Page, id: string) => page.locator(`[data-call="${id}"]`);
 const toggle = async (c: Locator) => {
-	await c.locator(".sp-head").first().click();
+	const head = c.locator(".sp-head").first();
+	await wheelTo(c.page(), head);
+	await head.click();
 	// 展开动画完了再量
 	await expect
 		.poll(() =>
@@ -69,20 +72,6 @@ const toggle = async (c: Locator) => {
 			),
 		)
 		.toBe(0);
-};
-const wheelTo = async (page: Page, to: Locator) => {
-	const box = await page.getByTestId("transcript").boundingBox();
-	if (!box) throw new Error("没有转录");
-	await page.mouse.move(box.x + box.width / 2, box.y + 200);
-	await expect
-		.poll(async () => {
-			const top = await to.evaluate((el) => el.getBoundingClientRect().top);
-			if (top < 420) return true;
-			await page.mouse.wheel(0, Math.min(300, top - 340));
-			return false;
-		})
-		.toBe(true);
-	await page.waitForTimeout(200);
 };
 const heightOf = (c: Locator) =>
 	c.evaluate((el) => el.getBoundingClientRect().height);
@@ -203,8 +192,10 @@ test("收回一屏：按钮停在原处", async ({ page }) => {
 	const c = card(page, id);
 	await toggle(c);
 	const first = c.locator(".tv-cmd");
+	const rest = c.locator('.cl-more[data-side="below"]');
+	await wheelTo(page, rest);
 	const before = await topOf(first);
-	await c.locator('.cl-more[data-side="below"]').click();
+	await rest.click();
 	await expect.poll(async () => heightOf(c)).toBeGreaterThan(1500);
 	expect(Math.abs((await topOf(first)) - before)).toBeLessThanOrEqual(2);
 	const shut = c.locator('.cl-more[data-side="shut"]');
@@ -361,17 +352,20 @@ test("跑完撤掉那三行：正在看的位置不动", async ({ page }) => {
 	const c = card(page, id);
 	await expect(c.locator(".sp-tail")).toBeVisible();
 	const head = c.locator(".sp-head").first();
-	// 滑到底、不再动了再量
+	// 滑到底、不再动了再量。两个数要同一刻读：分开读，中间滑了一下就拿旧位置当停稳的
 	let last = -1;
 	await expect
 		.poll(async () => {
-			const at = await topOf(head);
-			const still = at === last;
+			const [at = 0, left = 0] = await head.evaluate((el) => {
+				const list = el.closest("[data-testid=transcript]") as HTMLElement;
+				return [
+					el.getBoundingClientRect().top,
+					list.scrollHeight - list.scrollTop - list.clientHeight,
+				];
+			});
+			const still = at === last && left <= 1;
 			last = at;
-			const left = await page
-				.getByTestId("transcript")
-				.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
-			return still && left <= 1;
+			return still;
 		})
 		.toBe(true);
 	await finish(page, id, "done");
