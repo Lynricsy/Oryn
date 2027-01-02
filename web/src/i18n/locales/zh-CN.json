@@ -12564,10 +12564,12 @@
 		"gates": {
 			"title": "推送和开 PR 前先检查",
 			"push": "推送前",
-			"pushTip": "没通过就推不上去。agent 要先用 github_prepare 跑完下面的命令。",
+			"pushTip": "没通过就推不上去，也不能直接推默认分支。正在跑的线程下次推送就按这个来。",
 			"pr": "开 PR 前",
 			"prTip": "没通过就开不了 PR。除了下面的命令，还查 PR 正文。",
 			"steps": "按顺序跑",
+			"noCmd": "还没填命令",
+			"noCmdHint": "现在只查分支、作者和漏提交的改动",
 			"fixCmd": "修复",
 			"fixCmdHint": "改动会并进最后一个提交",
 			"checkCmd": "检查",

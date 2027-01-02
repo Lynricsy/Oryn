@@ -46,12 +46,17 @@ export function SettingRow({
 /** 一张卡里的一组设置：上面一条线、一个小标题，行与行之间的线由 `SettingRow` 自己画。 */
 export function SettingGroup({
 	title,
+	badge,
 	tip,
+	note,
 	action,
 	children,
 }: {
 	title: string;
+	/** 标题后面的状态标签 */
+	badge?: ReactNode;
 	tip?: ReactNode;
+	note?: ReactNode;
 	/** 标题右边的按钮 */
 	action?: ReactNode;
 	children: ReactNode;
@@ -61,11 +66,13 @@ export function SettingGroup({
 		<section aria-label={title} className="border-border border-t pt-3">
 			<div className="flex items-center gap-1.5">
 				<h4 className="font-medium text-muted text-xs">{title}</h4>
+				{badge}
 				{tip && (
 					<InfoTip label={t("settingRow.about", { title })}>{tip}</InfoTip>
 				)}
 				{action && <span className="ml-auto shrink-0">{action}</span>}
 			</div>
+			{note && <p className="pt-1 text-muted text-xs">{note}</p>}
 			<div>{children}</div>
 		</section>
 	);

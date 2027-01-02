@@ -163,9 +163,9 @@ export function ProjectGitHubCard({
 	const hook = gh?.hookStatus;
 	return (
 		<Card title="GitHub" icon="github">
-			<div className="flex flex-col gap-3" data-testid="project-github">
+			<div className="flex flex-col" data-testid="project-github">
 				{gh?.bound ? (
-					<div className="flex flex-col gap-1">
+					<div className="flex flex-col gap-1 pb-3">
 						<p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
 							<span>
 								{t("github.project.bound")}{" "}

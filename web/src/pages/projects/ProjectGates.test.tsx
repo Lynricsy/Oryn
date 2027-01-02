@@ -195,6 +195,39 @@ describe("推送和开 PR 前先检查", () => {
 		});
 	});
 
+	it("清空测试命令还没保存就关掉开 PR 前：那几行留着，和保存条一致，还原后再收", async () => {
+		renderCard({
+			...ON,
+			githubGates: {
+				push: false,
+				pr: true,
+				testCmd: "bun run test",
+			} as never,
+		});
+		type("github.gates.testCmd", "");
+		fireEvent.click(toggle("github.gates.pr"));
+		await waitFor(() => expect(patches).toHaveLength(1));
+		await waitFor(() => expect(toggle("github.gates.pr")).not.toBeChecked());
+		expect(area("github.gates.testCmd")).toHaveValue("");
+		expect(screen.getByTestId("save-bar")).toHaveTextContent(
+			T("github.gates.testCmd"),
+		);
+		fireEvent.click(screen.getByRole("button", { name: T("saveBar.reset") }));
+		await waitFor(() => noArea("github.gates.testCmd"));
+	});
+
+	it("打开了检查却一条命令都没有：写明还没填，存了命令才消失", async () => {
+		renderCard({ ...ON, githubGates: undefined });
+		const hint = () => screen.queryByText(T("github.gates.noCmd"));
+		expect(hint()).toBeNull();
+		fireEvent.click(toggle("github.gates.push"));
+		await waitFor(() => expect(hint()).toBeInTheDocument());
+		type("github.gates.checkCmd", "make check");
+		expect(hint()).toBeInTheDocument();
+		fireEvent.click(save());
+		await waitFor(() => expect(hint()).toBeNull());
+	});
+
 	it("非 GitHub 项目：没有这张卡", () => {
 		const { github: _g, ...plain } = PROJECT;
 		renderCard({ ...plain, repoUrl: "https://gitlab.com/acme/widgets" });

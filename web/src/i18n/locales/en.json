@@ -12564,10 +12564,12 @@
 		"gates": {
 			"title": "Check before pushing and opening PRs",
 			"push": "Before pushing",
-			"pushTip": "A push is refused until the checks pass. The agent runs the commands below with github_prepare first.",
+			"pushTip": "A push is refused until the checks pass, and the default branch can't be pushed to directly. Running threads follow this from their next push.",
 			"pr": "Before opening a PR",
 			"prTip": "A pull request can't be opened until the checks pass. Besides the commands below, its description is checked too.",
 			"steps": "Run in order",
+			"noCmd": "No commands yet",
+			"noCmdHint": "Only the branch, author and uncommitted changes are checked for now",
 			"fixCmd": "Fix",
 			"fixCmdHint": "Changes go into the last commit",
 			"checkCmd": "Check",

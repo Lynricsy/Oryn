@@ -11,10 +11,10 @@ import type { GitHubGates } from "../../api/github-queries";
 import { qk } from "../../api/queries";
 import { Reveal } from "../../components/settings/Reveal";
 import { SettingGroup, SettingRow } from "../../components/settings/SettingRow";
-import { Card } from "../../components/ui/data";
+import { Badge, Card } from "../../components/ui/data";
 import { GrowingTextArea } from "../../components/ui/GrowingTextArea";
 import { ErrorText, Toggle } from "../../components/ui/primitives";
-import { useFieldEdits } from "../../lib/field-edits";
+import { changedFields, useFieldEdits } from "../../lib/field-edits";
 import { patchProject } from "./save-project";
 import { ProjectEditForm } from "./settings/ProjectEditForm";
 
@@ -75,10 +75,15 @@ export function ProjectGatesCard({ project }: { project: Project }): ReactNode {
 	});
 	if (!project.github) return null;
 	const v = flip.isPending ? { ...form.value, ...flip.variables } : form.value;
-	const edited = (k: keyof GitHubGates) => form.edits[k] !== undefined;
+	const unsaved = changedFields(form.server, form.edits);
+	const edited = (k: keyof GitHubGates) => unsaved.includes(k);
 	// 关掉开关时还有没保存的字：那几行留着，存了或还原了再收
 	const prOpen = v.pr || edited("testCmd") || edited("prHeadings");
 	const open = v.push || prOpen || edited("fixCmd") || edited("checkCmd");
+	// 门禁照样拦没跑过 github_prepare 的提交，只是没有命令可跑：看存着的，写了没存的不算
+	const has = form.server;
+	const noCmd =
+		(v.push || v.pr) && !has.fixCmd && !has.checkCmd && !(v.pr && has.testCmd);
 	const toggle = (k: Switch, tip?: string, note?: string) => (
 		<SettingRow title={t(`github.gates.${k}`)} tip={tip} note={note}>
 			<Toggle
@@ -127,7 +132,13 @@ export function ProjectGatesCard({ project }: { project: Project }): ReactNode {
 						</div>
 					)}
 					<Reveal open={open}>
-						<SettingGroup title={t("github.gates.steps")}>
+						<SettingGroup
+							title={t("github.gates.steps")}
+							badge={
+								noCmd && <Badge tone="warn">{t("github.gates.noCmd")}</Badge>
+							}
+							note={noCmd && t("github.gates.noCmdHint")}
+						>
 							{command("fixCmd")}
 							{command("checkCmd")}
 							<Reveal open={prOpen}>

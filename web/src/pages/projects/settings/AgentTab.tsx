@@ -142,8 +142,9 @@ export function AgentTab({ project }: { project: Project }): ReactNode {
 	return (
 		<div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pb-3 sm:pb-6">
 			<ProjectAgentConfig project={project} />
-			<Card className="shrink-0">
-				<div className="-my-2 grid max-lg:divide-y max-lg:divide-border lg:grid-cols-2 lg:gap-8">
+			<Card className="@container shrink-0">
+				{/* 右边带选择框和长一点的说明，分宽一些 */}
+				<div className="-my-2 grid @max-2xl:divide-y @max-2xl:divide-border @2xl:grid-cols-[2fr_3fr] @2xl:gap-8">
 					<MemoryRow project={project} />
 					<AutoResumeRow project={project} />
 				</div>
