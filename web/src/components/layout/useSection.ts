@@ -12,6 +12,7 @@ import {
 	useRef,
 } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { isPhone } from "../../lib/landscape";
 import { nativeSink } from "../../lib/native-sink";
 import {
 	pathOnly,
@@ -87,9 +88,13 @@ export function preloadSection(section: SectionId): void {
 let committed: string | undefined;
 let pending: string | null = null;
 
+/** 导航状态里的标记：手机上点分区过来的，弹出键盘会挡掉大半屏。 */
+export const BROWSE = "orynBrowse";
+
 /**
  * 切到某分区：已在该分区时不导航（`toggleSink` 且此刻是打开着的手机下沉侧栏 → 收起它）；
  * 否则导航到 `sectionTarget(...)`（push，不 replace：下沉侧栏的历史标记要留在栈里，返回键才先收侧栏）。
+ * 手机上带 {@link BROWSE}：只是来看这个分区的，首页不聚焦输入框。
  */
 export function useSwitchSection(): (
 	section: SectionId,
@@ -117,7 +122,7 @@ export function useSwitchSection(): (
 			pending = to;
 			startTransition(() => {
 				preview?.(section);
-				nav.current(to);
+				nav.current(to, isPhone() ? { state: { [BROWSE]: true } } : undefined);
 			});
 		},
 		[preview],
