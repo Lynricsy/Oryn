@@ -37,6 +37,13 @@ WHERE thread_id=@thread_id AND id=@id AND revision=@revision AND sent_at IS NULL
 -- name: ForgetThreadRecovery :exec
 DELETE FROM thread_recoveries WHERE thread_id=?;
 
+-- name: StopWaitingRecovery :execrows
+DELETE FROM thread_recoveries
+WHERE thread_id=@thread_id AND id=@id AND revision=@revision AND due_at IS NOT NULL AND sent_at IS NULL;
+
+-- name: CancelOrbRecoveries :exec
+DELETE FROM thread_recoveries WHERE thread_id IN (SELECT id FROM threads WHERE orb_id=@orb_id) AND due_at IS NOT NULL;
+
 -- name: DiscardDisabledRecoveries :exec
 DELETE FROM thread_recoveries;
 

@@ -9,6 +9,15 @@ import (
 	"context"
 )
 
+const cancelOrbRecoveries = `-- name: CancelOrbRecoveries :exec
+DELETE FROM thread_recoveries WHERE thread_id IN (SELECT id FROM threads WHERE orb_id=?1) AND due_at IS NOT NULL
+`
+
+func (q *Queries) CancelOrbRecoveries(ctx context.Context, orbID *string) error {
+	_, err := q.db.ExecContext(ctx, cancelOrbRecoveries, orbID)
+	return err
+}
+
 const claimThreadRecovery = `-- name: ClaimThreadRecovery :execrows
 UPDATE thread_recoveries SET phase=?1,revision=revision+1,due_at=?2,check_at=NULL
 WHERE thread_id=?3 AND id=?4 AND revision=?5 AND due_at<=CAST(?6 AS INTEGER)
@@ -497,6 +506,25 @@ func (q *Queries) StopThreadRecovery(ctx context.Context, arg StopThreadRecovery
 		arg.ID,
 		arg.Revision,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const stopWaitingRecovery = `-- name: StopWaitingRecovery :execrows
+DELETE FROM thread_recoveries
+WHERE thread_id=?1 AND id=?2 AND revision=?3 AND due_at IS NOT NULL AND sent_at IS NULL
+`
+
+type StopWaitingRecoveryParams struct {
+	ThreadID string `json:"threadId"`
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+}
+
+func (q *Queries) StopWaitingRecovery(ctx context.Context, arg StopWaitingRecoveryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, stopWaitingRecovery, arg.ThreadID, arg.ID, arg.Revision)
 	if err != nil {
 		return 0, err
 	}

@@ -127,7 +127,7 @@ func (w *recoveryWorker) quota(ctx context.Context, r db.ThreadRecovery) (apigen
 
 // 自动退避、未同步、排队输入或仍在等工具的会话不是停下来的会话。
 func recoveryBusy(t *thread) bool {
-	return !t.settled || t.unsynced || t.live.working || t.live.pendingAsync ||
+	return t.recoveryHolds.Load() != 0 || !t.settled || t.unsynced || t.live.working || t.live.pendingAsync ||
 		t.state == StateWorking || t.state == StateAwaitingInput || t.stopping || t.starting ||
 		t.deliveries > 0 || len(t.msgOrder) > 0 || len(t.queue) > 0 || t.crashResume != nil || t.recalling || t.forkPending
 }
@@ -347,6 +347,9 @@ func (w *recoveryWorker) dispatch(ctx context.Context, r db.ThreadRecovery) erro
 	if !ready {
 		var why string
 		err = s.orbs.WakeIf(ctx, orb, func(q *db.Queries) error {
+			if t.recoveryHolds.Load() != 0 {
+				return errRecoveryMoved
+			}
 			var e error
 			why, e = recoveryAllowed(ctx, q, r, orb)
 			if why != "" || w.now() < deref(r.ResumeAt) {

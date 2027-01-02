@@ -291,6 +291,9 @@ func (s *Service) holdLocked(ctx context.Context, t *thread, frame json.RawMessa
 				return err
 			}
 		}
+		if err := s.admitRecoveryLocked(ctx, t, p, q); err != nil {
+			return err
+		}
 		return writeStartup(ctx, q, t.id, append(frames, persisted), after)
 	})
 	if err != nil {

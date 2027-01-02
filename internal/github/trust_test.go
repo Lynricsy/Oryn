@@ -498,6 +498,27 @@ func TestFlushesKeepOrder(t *testing.T) {
 	}
 }
 
+func TestQuotaWaitingKeepsOutbox(t *testing.T) {
+	e := newListenEnv(t)
+	ft := &failingThreads{stubThreads: e.th, err: &threads.Error{Code: threads.CodeQuotaWaiting}}
+	e.s.th = ft
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "alice", "first"))
+	e.clock.Add(16 * time.Second)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered())
+	e.mustHandle("issue_comment", issueCommentEvent(12, true, "owner", "second"))
+	e.clock.Add(16 * time.Second)
+	e.s.flush(e.ctx)
+	require.Empty(t, e.delivered())
+	ft.err = nil
+	e.s.flush(e.ctx)
+	got := e.delivered()
+	require.Len(t, got, 1)
+	items := eventOf(t, got[0]).Items
+	require.Len(t, items, 2)
+	require.Equal(t, []string{"first", "second"}, []string{items[0].Body, items[1].Body})
+}
+
 // 线程连续拒收、等得很久之后恢复：agent 就绪、回合结束或来了新评论都马上再投，不等退避；没查到权限的退避不受影响。
 func TestRejectedBackoffClears(t *testing.T) {
 	for name, wake := range map[string]func(e *listenEnv){
