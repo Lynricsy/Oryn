@@ -148,6 +148,30 @@ test("看全部在原处铺开：露着的那几行不动，标题吸顶，随�
 	expect(await topOf(head)).toBeLessThan(page.viewportSize()?.height ?? 0);
 });
 
+test("露结尾：几千行之后，顶上也正好从一整行开始", async ({ page }) => {
+	await open(page);
+	const [id = ""] = await push(page, [LONG["2000 行输出"] as Call]);
+	const c = card(page, id);
+	await toggle(c);
+	await expect(c.locator('.cl-more[data-side="above"]')).toBeVisible();
+	// 露出来的头一行，上半截被裁掉多少
+	const cut = await c.evaluate((el) => {
+		const pre = el.querySelector(".tv-sec--out .tv-pre");
+		const box = el.querySelector(".tv-sec--out .cl-box");
+		if (!pre || !box) throw new Error("没有输出");
+		const top = box.getBoundingClientRect().top;
+		const range = document.createRange();
+		const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+		for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+			range.selectNodeContents(n);
+			for (const r of range.getClientRects())
+				if (r.height > 0 && r.bottom > top + 1) return top - r.top;
+		}
+		throw new Error("没有露出来的行");
+	});
+	expect(cut).toBeLessThanOrEqual(1);
+});
+
 test("页内查找滚到没露出来的那一行：自动铺开，停在那里", async ({ page }) => {
 	await open(page);
 	const [id = ""] = await push(page, [LONG["2000 行输出"] as Call]);

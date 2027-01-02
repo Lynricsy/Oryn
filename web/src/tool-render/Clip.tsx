@@ -60,16 +60,25 @@ const ROWS = ".tv-pre, .tv-cl-row, .tv-cmd-text, .tv-pseudo-row, .df-pair";
 
 /** 第一行从哪里开始、一行多高；里面不是一行行的文字时为 null。裁切落在行与行之间，不露半行。 */
 function gridOf(inner: HTMLElement): { off: number; row: number } | null {
-	const first = inner.querySelector(ROWS);
-	if (!first) return null;
+	const rows = inner.querySelectorAll(ROWS);
+	const first = rows[0];
+	const last = rows[rows.length - 1];
+	if (!first || !last) return null;
 	const css = getComputedStyle(first);
-	const row = Number.parseFloat(css.lineHeight);
-	if (!(row > 0)) return null;
-	const off =
-		first.getBoundingClientRect().top -
-		inner.getBoundingClientRect().top +
+	const line = Number.parseFloat(css.lineHeight);
+	if (!(line > 0)) return null;
+	const start =
+		first.getBoundingClientRect().top +
 		(Number.parseFloat(css.paddingTop) || 0);
-	return { off, row };
+	const end =
+		last.getBoundingClientRect().bottom -
+		(Number.parseFloat(getComputedStyle(last).paddingBottom) || 0);
+	// 排版把行高取到 1/64 像素，几千行累下来和样式里写的差出半行：按实际占的高度均分
+	const real = (end - start) / Math.max(1, Math.round((end - start) / line));
+	return {
+		off: start - inner.getBoundingClientRect().top,
+		row: Math.abs(real - line) < 0.02 ? real : line,
+	};
 }
 
 /** 结构化的输出：一条一条，窄屏会折行，每条高度不一。 */
