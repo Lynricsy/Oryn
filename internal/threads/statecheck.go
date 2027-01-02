@@ -54,6 +54,9 @@ func (s *Service) checkStates() {
 
 // checkStateLocked 连着两次看到同一个疑点才问：回合刚结束时，Core 要过一会儿才报静止，其间也可能还答「在跑」。调用方持有 t.mu。
 func (s *Service) checkStateLocked(t *thread) {
+	if check := t.mainLeafCheck; check != nil && s.canDispatchLocked(t) && !t.recalling && !t.navigationPendingLocked() {
+		s.queryLeafLocked(t, check)
+	}
 	c := &t.check
 	if !s.doubtfulLocked(t) || !s.canDispatchLocked(t) || t.stateRefreshPendingLocked() {
 		c.seen = 0

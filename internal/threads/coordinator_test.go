@@ -813,6 +813,174 @@ func TestKeepWarmAfterStopBeforeReady(t *testing.T) {
 	f.s.Close()
 }
 
+// 用真实的活动分支生成可辨认的启动提示词，检查下一条消息实际交给了哪一代 agent。
+type branchCoord struct {
+	*fakeCoord
+	f *fixture
+}
+
+func (c branchCoord) AgentProfile(ctx context.Context, id string) (AgentProfile, error) {
+	row, err := c.f.st.Q.GetThread(ctx, id)
+	if err != nil {
+		return AgentProfile{}, err
+	}
+	rows, err := c.f.s.RecentBranchMessages(ctx, row, 12)
+	if err != nil {
+		return AgentProfile{}, err
+	}
+	prof := c.prof
+	for _, r := range rows {
+		prof.SystemPrompt += "\n" + r.EntryID
+	}
+	return prof, nil
+}
+
+func TestMainRewindRefreshesBriefBeforeNextPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, cmd, target, result, want string
+		markerFirst, stopFails          bool
+		lookupFails, missingLeaf        bool
+	}{
+		{name: "回到助手回复", cmd: "switch_leaf", target: "B", result: `{"activeLeafId":"B"}`, want: "\nA\nB"},
+		{name: "编辑首条用户消息", cmd: "switch_leaf", target: "A", result: `{}`},
+		{name: "落盘先到", cmd: "switch_leaf", target: "C", result: `{"activeLeafId":"B"}`, want: "\nA\nB", markerFirst: true},
+		{name: "会话树跳转", cmd: "navigate_tree", target: "B", result: `{"leafId":"B"}`, want: "\nA\nB"},
+		{name: "查询失败后标记迟到", cmd: "navigate_tree", target: "B", want: "\nA\nB", lookupFails: true},
+		{name: "缺叶子后补查", cmd: "navigate_tree", target: "B", result: `{"leafId":"B"}`, want: "\nA\nB", missingLeaf: true},
+		{name: "停止失败后重试", cmd: "switch_leaf", target: "B", result: `{"activeLeafId":"B"}`, want: "\nA\nB", stopFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, Config{})
+				o := newCtlOrbs(t, f.orbs)
+				o.features[orbs.FeatureCoordinator] = true
+				f.s.orbs = o
+				coord := branchCoord{newFakeCoord(), f}
+				f.s.SetCoordinator(coord)
+				orb := f.orb("ready")
+				th := f.coordThread(orb, KindAssistant, StateIdle)
+				th.main = true
+				_, end := f.appendLines(th, orb, "main.jsonl", 0, msgLine("A", "", "user", 1),
+					msgLine("B", "A", "assistant", 2), msgLine("C", "B", "user", 3), msgLine("D", "C", "assistant", 4))
+				checkStart := func(want string) apigen.LinkCtlAgentStartParams {
+					t.Helper()
+					call := o.nextCall(t)
+					require.Equal(t, "agent.start", call.method)
+					var p apigen.LinkCtlAgentStartParams
+					require.NoError(t, json.Unmarshal(call.params, &p))
+					require.Equal(t, coord.prof.SystemPrompt+want, *p.SystemPrompt)
+					return p
+				}
+				f.s.startAgent(f.ctx, th.id)
+				checkStart("\nA\nB\nC\nD")
+				old := fakeAgent(16)
+				attach(th, old, apigen.AgentStatusReady)
+				exited := func() error {
+					f.s.onAgentStatus(f.ctx, orb, json.RawMessage(`{"threadId":"`+th.id+`","status":"exited"}`))
+					return nil
+				}
+				o.stopHook = exited
+				if tc.stopFails {
+					o.stopHook = func() error { return &link.CtlError{Code: link.CodeBusy, Message: "busy"} }
+				}
+				require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(fmt.Sprintf(`{"type":%q,"entryId":%q}`, tc.cmd, tc.target)), noReply))
+				frame := recvFrame(t, old)
+				marker := func() {
+					f.appendLines(th, orb, "main.jsonl", end, `{"type":"custom","customType":"oryn-leaf","id":"jump","parentId":"B","activeLeafId":"B"}`)
+				}
+				if tc.markerFirst {
+					marker()
+				}
+				if tc.cmd == "navigate_tree" {
+					f.respond(th, frame, true, `{}`)
+					frame = recvFrame(t, old)
+					require.Contains(t, frame, `"get_tree"`)
+				}
+				send := func() {
+					require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"继续"}`), noReply))
+				}
+				early := tc.markerFirst || tc.cmd == "navigate_tree" || tc.stopFails
+				if early {
+					send()
+				}
+				if tc.lookupFails || tc.missingLeaf {
+					f.respond(th, frame, tc.missingLeaf, `{}`)
+					require.Empty(t, sent(old), "叶子未知时不能释放已排队的消息")
+					require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"再补充"}`), noReply))
+					require.Empty(t, sent(old), "等待确认期间新消息也不能交给旧进程")
+					if tc.lookupFails {
+						marker()
+					} else {
+						f.s.checkStates()
+						frame = recvFrame(t, old)
+						require.Contains(t, frame, `"get_tree"`)
+						f.respond(th, frame, true, tc.result)
+					}
+				} else {
+					f.respond(th, frame, true, tc.result)
+				}
+				if !early {
+					send()
+				}
+				synctest.Wait()
+				require.Empty(t, sent(old), "回退后的消息发给了带旧近况的进程")
+				require.Equal(t, "agent.stop", o.nextCall(t).method)
+				if tc.stopFails {
+					o.mu.Lock()
+					o.stopHook = exited
+					o.mu.Unlock()
+					require.NoError(t, f.s.Wake(f.ctx, th.id))
+					require.Equal(t, "agent.stop", o.nextCall(t).method)
+				}
+				p := checkStart(tc.want)
+				require.NotContains(t, frameTypes(p.InitFrames), "clear_context", "回退选中的工具结果和分支摘要不能丢")
+				next := fakeAgent(16)
+				attach(th, next, apigen.AgentStatusReady)
+				f.s.onAgentStatus(f.ctx, orb, json.RawMessage(`{"threadId":"`+th.id+`","status":"ready"}`))
+				delivered := strings.Join(sent(next), "\n")
+				require.Contains(t, delivered, "继续")
+				if tc.lookupFails || tc.missingLeaf {
+					require.Contains(t, delivered, "再补充")
+				}
+			})
+		})
+	}
+}
+
+func TestMainUnmovedRewindReleasesPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, cmd, result string
+		success           bool
+	}{
+		{"取消", "switch_leaf", `{"cancelled":true}`, true},
+		{"未移动", "switch_leaf", `{"activeLeafId":"B"}`, true},
+		{"补查确认未移动", "navigate_tree", `{"leafId":"B"}`, true},
+		{"失败", "switch_leaf", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, Config{})
+			th := f.coordThread(f.orb("ready"), KindAssistant, StateIdle)
+			th.main = true
+			f.appendLines(th, th.orbID, "main.jsonl", 0, msgLine("A", "", "user", 1), msgLine("B", "A", "assistant", 2))
+			a := fakeAgent(16)
+			attach(th, a, apigen.AgentStatusReady)
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(fmt.Sprintf(`{"type":%q,"entryId":"B"}`, tc.cmd)), noReply))
+			frame := recvFrame(t, a)
+			if tc.cmd == "navigate_tree" {
+				f.respond(th, frame, true, `{}`)
+				f.respond(th, recvFrame(t, a), false, "")
+				f.s.checkStates()
+				frame = recvFrame(t, a)
+				require.Contains(t, frame, `"get_tree"`)
+			}
+			require.NoError(t, f.s.Command(f.ctx, th.id, json.RawMessage(`{"type":"prompt","message":"仍在原分支"}`), noReply))
+			require.Empty(t, sent(a))
+			f.respond(th, frame, tc.success, tc.result)
+			require.Contains(t, strings.Join(sent(a), "\n"), "仍在原分支")
+		})
+	}
+}
+
 // RefreshAgent：正忙时等 session_settled 再停；停下后的 exited 不算重启耗尽。
 func TestRefreshAgentStopsAfterSettled(t *testing.T) {
 	f := newFixture(t, Config{})

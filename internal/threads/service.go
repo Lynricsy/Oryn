@@ -611,6 +611,12 @@ type thread struct {
 	// 对应的 switch_leaf / navigate_tree 应答若晚于文件入库到达（哪怕期间已有新消息越过该叶子），
 	// 按此记录去重，避免把已前进的 t.leaf 回退覆盖或重复递增 transcript_rev。
 	ingestedLeafJumps []ingestedLeafJump
+	// navigate_tree 已成功，但主线还没拿到落点。查询失败不是「没有移动」。
+	mainLeafCheck *leafCheck
+	// 主线切换分支后，旧进程的启动提示词仍有原分支近况。确认停掉它之前不能再投递；
+	// 接手的新进程只换提示词，不清空刚选中的会话上下文。
+	staleMainBrief bool
+	resumeMainLeaf bool
 	// deliveries 是在途的附件投递数（命令在投递完成后才入队）：>0 时线程算 working、不静止。
 	deliveries int
 	// steered 是 agent 已收下、子 agent 还没结束的插话（见 judgeSteeredLocked）。
@@ -1093,7 +1099,7 @@ func (s *Service) Focused(threadID string) bool {
 
 // agentReady 报告 agent 是否可接收命令。调用方持有 t.mu。
 func (t *thread) agentReady() bool {
-	return t.agentStatus == apigen.AgentStatusReady && t.agent != nil
+	return t.agentStatus == apigen.AgentStatusReady && t.agent != nil && !t.staleMainBrief
 }
 
 // status 推导线程状态：所在 orb 为 failed 时 error（Thread.error 带原因；回收维护唤醒里的失败除外，见 orbErrored），
