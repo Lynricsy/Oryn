@@ -158,6 +158,105 @@ func TestRecoveryResetRound(t *testing.T) {
 	require.Len(t, f.notifications(), 3)
 }
 
+func TestRecoveryStoppedRollingWindow(t *testing.T) {
+	for _, reason := range []string{"weekly", "signed_out"} {
+		t.Run(reason, func(t *testing.T) {
+			f := newFixture(t)
+			b := newTestBot(t)
+			f.linked(b)
+			// 第一次在整十分钟前，第二次跨过固定格边界。
+			f.clock.Advance(9 * time.Minute)
+			reset := f.clock.Now().Add(7 * 24 * time.Hour).UnixMilli()
+			stop := func(title string) string {
+				id := f.thread(title)
+				if reason == "weekly" {
+					r := f.recovery(id, "checking", "quota_unknown")
+					n, err := f.st.Q.ClassifyThreadRecovery(f.ctx, db.ClassifyThreadRecoveryParams{
+						ThreadID: id, ID: r.ID, Revision: r.Revision, Phase: "stopped", Reason: reason,
+						ResumeAt: &reset, WindowScope: new("same"), WindowMs: new((7 * 24 * time.Hour).Milliseconds()),
+					})
+					require.NoError(t, err)
+					require.EqualValues(t, 1, n)
+				} else {
+					f.recovery(id, "stopped", reason)
+				}
+				f.changed(id)
+				return id
+			}
+			a := stop("首次停下")
+			require.Equal(t, 1, f.deliverDue())
+			next(t, b, "sendMessage")
+			first := f.notifications()[0]
+			require.NoError(t, f.s.MarkRead(f.ctx, "", first.ID))
+			f.clock.Advance(5 * time.Minute)
+			f.s = f.newService()
+			c := stop("稍后停下")
+			require.Len(t, f.notifications(), 1)
+			require.Zero(t, f.deliverDue())
+			require.Contains(t, next(t, b, "editMessageText").Str("text"), "稍后停下")
+			ns := f.out.Notes()
+			require.Len(t, ns, 2)
+			require.Equal(t, first.ID, ns[1].ID)
+			require.Equal(t, 2, ns[1].Recovery.Count)
+			require.Equal(t, new(true), ns[1].SilentUpdate)
+			f.clock.Advance(48 * time.Hour)
+			d := stop("两天后停下")
+			f.changed(a)
+			f.changed(c)
+			f.changed(d)
+			require.Len(t, f.notifications(), 2)
+			ns = f.out.Notes()
+			require.Len(t, ns, 3)
+			require.NotEqual(t, first.ID, ns[2].ID)
+			require.Nil(t, ns[2].SilentUpdate)
+			require.Nil(t, ns[2].ReadAt)
+			require.Equal(t, []apigen.RecoveryNoticeTask{{ThreadID: d, Title: "两天后停下"}}, ns[2].Recovery.Tasks)
+			require.Equal(t, 1, f.deliverDue())
+			txt := next(t, b, "sendMessage").Str("text")
+			require.Contains(t, txt, "两天后停下")
+			require.NotContains(t, txt, "首次停下")
+			require.NotContains(t, txt, "稍后停下")
+		})
+	}
+}
+
+func TestRecoveryStopWindowNotExtended(t *testing.T) {
+	f := newFixture(t)
+	for i, gap := range []time.Duration{0, 8 * time.Minute, 3 * time.Minute} {
+		f.clock.Advance(gap)
+		id := f.thread("同名任务")
+		f.recovery(id, "stopped", "signed_out")
+		f.changed(id)
+		ns := f.out.Notes()
+		require.Len(t, ns, i+1)
+		if i == 2 {
+			require.Nil(t, ns[i].SilentUpdate)
+			require.Equal(t, []apigen.RecoveryNoticeTask{{ThreadID: id, Title: "同名任务"}}, ns[i].Recovery.Tasks)
+		} else {
+			require.Equal(t, i+1, ns[i].Recovery.Count)
+		}
+	}
+	require.Len(t, f.notifications(), 2)
+}
+
+func TestRecoveryWaitingOutlivesStopWindow(t *testing.T) {
+	f := newFixture(t)
+	reset := f.clock.Now().Add(8 * time.Hour).UnixMilli()
+	for _, title := range []string{"上午", "下午"} {
+		id := f.thread(title)
+		f.waitForQuota(id, reset, "scope", 1000)
+		f.changed(id)
+		f.clock.Advance(4 * time.Hour)
+		f.s = f.newService()
+	}
+	ns := f.out.Notes()
+	require.Len(t, ns, 2)
+	require.Equal(t, ns[0].ID, ns[1].ID)
+	require.Equal(t, new(true), ns[1].SilentUpdate)
+	require.Equal(t, 2, ns[1].Recovery.Count)
+	require.Len(t, f.notifications(), 1)
+}
+
 func TestRecoveryNoticeSnapshot(t *testing.T) {
 	f := newFixture(t)
 	f.s.th = &recoveryThreads{fakeThreads: f.th}
@@ -209,7 +308,7 @@ func TestRecoveryTerminalGroups(t *testing.T) {
 	}
 	require.Contains(t, ns[4].Title, "登录")
 	require.Contains(t, ns[2].Title, "超时")
-	f.clock.Advance(3 * time.Minute)
+	f.clock.Advance(11 * time.Minute)
 	id := f.thread("下一轮")
 	f.recovery(id, "stopped", "timeout")
 	f.settle(id)

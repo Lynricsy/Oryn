@@ -845,33 +845,34 @@ func (q *Queries) ListQuestionNotifications(ctx context.Context, arg ListQuestio
 }
 
 const listRecoveryNoticeTasks = `-- name: ListRecoveryNoticeTasks :many
-SELECT h.thread_id, t.title, h.since, h.resume_at FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
+SELECT h.thread_id, t.title, h.since, h.resume_at, h.id AS recovery_id FROM thread_recoveries h JOIN threads t ON t.id=h.thread_id
 WHERE h.phase=?1 AND h.reason=?2 AND h.provider=?3
   AND coalesce(h.window_ms,0)=CAST(?4 AS INTEGER) AND coalesce(h.window_scope,'')=CAST(?5 AS TEXT)
   AND (h.resume_at IS ?6 OR
        h.resume_at BETWEEN ?6-CAST(?7 AS INTEGER) AND ?6+CAST(?7 AS INTEGER))
-  AND (h.resume_at IS NOT NULL OR (h.since>=CAST(?8 AS INTEGER) AND h.since<CAST(?9 AS INTEGER)))
+  AND (h.phase<>'stopped' OR h.thread_id=?8 OR h.since>=CAST(?9 AS INTEGER))
   AND t.muted=0 AND t.hidden=0 AND t.archived_at IS NULL AND t.state IN ('idle','error')
 ORDER BY h.since,h.thread_id
 `
 
 type ListRecoveryNoticeTasksParams struct {
-	Phase     string `json:"phase"`
-	Reason    string `json:"reason"`
-	Provider  string `json:"provider"`
-	WindowMs  int64  `json:"windowMs"`
-	Scope     string `json:"scope"`
-	ResumeAt  *int64 `json:"resumeAt"`
-	Tolerance int64  `json:"tolerance"`
-	Start     int64  `json:"start"`
-	EndTime   int64  `json:"endTime"`
+	Phase         string `json:"phase"`
+	Reason        string `json:"reason"`
+	Provider      string `json:"provider"`
+	WindowMs      int64  `json:"windowMs"`
+	Scope         string `json:"scope"`
+	ResumeAt      *int64 `json:"resumeAt"`
+	Tolerance     int64  `json:"tolerance"`
+	CurrentThread string `json:"currentThread"`
+	Start         int64  `json:"start"`
 }
 
 type ListRecoveryNoticeTasksRow struct {
-	ThreadID string `json:"threadId"`
-	Title    string `json:"title"`
-	Since    int64  `json:"since"`
-	ResumeAt *int64 `json:"resumeAt"`
+	ThreadID   string `json:"threadId"`
+	Title      string `json:"title"`
+	Since      int64  `json:"since"`
+	ResumeAt   *int64 `json:"resumeAt"`
+	RecoveryID string `json:"recoveryId"`
 }
 
 func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryNoticeTasksParams) ([]ListRecoveryNoticeTasksRow, error) {
@@ -883,8 +884,8 @@ func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryN
 		arg.Scope,
 		arg.ResumeAt,
 		arg.Tolerance,
+		arg.CurrentThread,
 		arg.Start,
-		arg.EndTime,
 	)
 	if err != nil {
 		return nil, err
@@ -898,6 +899,55 @@ func (q *Queries) ListRecoveryNoticeTasks(ctx context.Context, arg ListRecoveryN
 			&i.Title,
 			&i.Since,
 			&i.ResumeAt,
+			&i.RecoveryID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoppedNoticeGroups = `-- name: ListStoppedNoticeGroups :many
+SELECT id, thread_id, kind, title, body, link, request_id, request, created_at, read_at, resolved_at, bot_id FROM notifications WHERE created_at>=CAST(?1 AS INTEGER)
+  AND kind='error' AND request IS NOT NULL AND json_valid(request)
+  AND json_extract(request,'$.windowID')=CAST(?2 AS TEXT)
+ORDER BY created_at DESC,id DESC
+`
+
+type ListStoppedNoticeGroupsParams struct {
+	Earliest int64  `json:"earliest"`
+	WindowID string `json:"windowId"`
+}
+
+func (q *Queries) ListStoppedNoticeGroups(ctx context.Context, arg ListStoppedNoticeGroupsParams) ([]Notification, error) {
+	rows, err := q.db.QueryContext(ctx, listStoppedNoticeGroups, arg.Earliest, arg.WindowID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Notification{}
+	for rows.Next() {
+		var i Notification
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.Kind,
+			&i.Title,
+			&i.Body,
+			&i.Link,
+			&i.RequestID,
+			&i.Request,
+			&i.CreatedAt,
+			&i.ReadAt,
+			&i.ResolvedAt,
+			&i.BotID,
 		); err != nil {
 			return nil, err
 		}

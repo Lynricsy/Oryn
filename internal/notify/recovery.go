@@ -78,12 +78,12 @@ func checkingID(id string, since int64) string {
 // Reset-After-Seconds 是采样时刻加剩余秒数，跨分钟也可能只差几秒。
 // 容差只用于通知；不改调度时刻。整组最大和最小值之差不得超过两分钟。
 const resetSlack = int64(2 * time.Minute / time.Millisecond)
+const stopNoticeWindow = int64(10 * time.Minute / time.Millisecond)
 
 func noticeGroup(r *db.ThreadRecovery) db.ListRecoveryNoticeTasksParams {
-	start := r.Since - r.Since%checkingGrace.Milliseconds()
 	group := db.ListRecoveryNoticeTasksParams{
 		Phase: r.Phase, Reason: r.Reason, Provider: r.Provider, Scope: deref(r.WindowScope), ResumeAt: r.ResumeAt,
-		Start: start, EndTime: start + checkingGrace.Milliseconds(), Tolerance: resetSlack,
+		Start: r.Since, CurrentThread: r.ThreadID, Tolerance: resetSlack,
 	}
 	if r.WindowMs != nil {
 		group.WindowMs = *r.WindowMs
@@ -93,11 +93,11 @@ func noticeGroup(r *db.ThreadRecovery) db.ListRecoveryNoticeTasksParams {
 
 func groupID(r *db.ThreadRecovery) string {
 	g := noticeGroup(r)
-	round := fmt.Sprintf("since:%d", g.Start)
-	if g.ResumeAt != nil {
-		round = fmt.Sprintf("resume:%d", *g.ResumeAt)
+	if r.Phase == "stopped" {
+		// 通知 ID 只认首次触发的登记，不能让相同的周额度把几天后的新一批挡住。
+		return recoveryNoticeID(fmt.Sprintf("stop:%s:%s:%s", r.ThreadID, r.ID, r.Reason))
 	}
-	return recoveryNoticeID(fmt.Sprintf("%s:%s:%q:%d:%q:%s", g.Phase, g.Reason, g.Provider, g.WindowMs, g.Scope, round))
+	return recoveryNoticeID(fmt.Sprintf("%s:%s:%q:%d:%q:resume:%d", g.Phase, g.Reason, g.Provider, g.WindowMs, g.Scope, *g.ResumeAt))
 }
 
 // 没有登记是普通线程，不能把数据库故障也当成没有登记。
@@ -188,10 +188,11 @@ func (s *Service) recoveryNotice(ctx context.Context, th *apigen.Thread, key tim
 // 站内和外送均只读取公开的 RecoveryNotice，不能把原报错拼进额度通知。
 type storedNotice struct {
 	apigen.RecoveryNotice
-	GroupID      string `json:"groupID,omitempty"`
-	WindowID     string `json:"windowID,omitempty"`
-	FirstReset   int64  `json:"firstReset,omitempty"`
-	OriginalBody string `json:"originalBody,omitempty"`
+	GroupID      string   `json:"groupID,omitempty"`
+	WindowID     string   `json:"windowID,omitempty"`
+	FirstReset   int64    `json:"firstReset,omitempty"`
+	OriginalBody string   `json:"originalBody,omitempty"`
+	StopIDs      []string `json:"stopIDs,omitempty"`
 }
 
 func windowID(g db.ListRecoveryNoticeTasksParams) string {
@@ -210,6 +211,45 @@ func priorGroup(ctx context.Context, q *db.Queries, id string, group db.ListReco
 		p.Low, p.High = *group.ResumeAt-resetSlack, *group.ResumeAt+resetSlack
 	}
 	return q.GetRecoveryNoticeAlias(ctx, p)
+}
+
+// 停下按首条通知的 created_at 计十分钟，加入新任务不续期。库里留下的已停卡
+// 不是新事件：查回每批已报过的登记，避免重启重放、或上一批尾部又被选进下一批。
+// since 是登记起点而非停下时刻；等了很久才停的当前线程也要单独核对。
+func priorStop(ctx context.Context, q *db.Queries, r *db.ThreadRecovery, g db.ListRecoveryNoticeTasksParams, seen map[string]bool) (db.Notification, error) {
+	rows, err := q.ListStoppedNoticeGroups(ctx, db.ListStoppedNoticeGroupsParams{
+		WindowID: windowID(g), Earliest: min(r.Since, g.Start) - stopNoticeWindow,
+	})
+	if err != nil {
+		return db.Notification{}, err
+	}
+	var match db.Notification
+	for _, n := range rows {
+		var prev storedNotice
+		if err := json.Unmarshal([]byte(*n.Request), &prev); err != nil {
+			return db.Notification{}, err
+		}
+		for _, id := range prev.StopIDs {
+			seen[id] = true
+		}
+		if n.CreatedAt < g.Start || match.ID != "" {
+			continue
+		}
+		if (prev.ResumeAt == nil) != (r.ResumeAt == nil) {
+			continue
+		}
+		if r.ResumeAt != nil && (*prev.ResumeAt > *r.ResumeAt+resetSlack || prev.FirstReset < *r.ResumeAt-resetSlack) {
+			continue
+		}
+		match = n
+	}
+	if seen[r.ID] {
+		return db.Notification{}, errDuplicate
+	}
+	if match.ID == "" {
+		return db.Notification{}, sql.ErrNoRows
+	}
+	return match, nil
 }
 
 func pendingCheck(ctx context.Context, q *db.Queries, id string) (bool, error) {
@@ -269,7 +309,17 @@ func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *d
 			meta.WindowID = windowID(group)
 			meta.FirstReset = *group.ResumeAt
 		}
-		old, err := priorGroup(ctx, q, p.ID, group)
+		var old db.Notification
+		var err error
+		var seen map[string]bool
+		if r.Phase == "stopped" {
+			meta.WindowID = windowID(group)
+			group.Start = p.CreatedAt - stopNoticeWindow
+			seen = make(map[string]bool)
+			old, err = priorStop(ctx, q, r, group, seen)
+		} else {
+			old, err = priorGroup(ctx, q, p.ID, group)
+		}
 		if err == nil {
 			meta = storedNotice{}
 			if err := json.Unmarshal([]byte(*old.Request), &meta); err != nil {
@@ -291,11 +341,11 @@ func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *d
 				return nil, err
 			}
 		} else {
-			rows = []db.ListRecoveryNoticeTasksRow{{ThreadID: r.ThreadID, Title: p.Title, Since: r.Since, ResumeAt: r.ResumeAt}}
+			rows = []db.ListRecoveryNoticeTasksRow{{ThreadID: r.ThreadID, Title: p.Title, Since: r.Since, ResumeAt: r.ResumeAt, RecoveryID: r.ID}}
 		}
 		before := len(meta.Tasks)
 		for _, row := range rows {
-			if s.Watching(row.ThreadID) {
+			if seen[row.RecoveryID] || s.Watching(row.ThreadID) {
 				continue
 			}
 			if row.ResumeAt != nil {
@@ -304,6 +354,9 @@ func (s *Service) prepareRecoveryNotice(ctx context.Context, q *db.Queries, p *d
 					continue
 				}
 				meta.FirstReset, meta.ResumeAt = first, &last
+			}
+			if r.Phase == "stopped" {
+				meta.StopIDs = append(meta.StopIDs, row.RecoveryID)
 			}
 			meta.Tasks = append(meta.Tasks, apigen.RecoveryNoticeTask{ThreadID: row.ThreadID, Title: row.Title})
 			if p.CreatedAt-row.Since < checkingGrace.Milliseconds() {
