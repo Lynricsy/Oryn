@@ -468,6 +468,7 @@
 	corner-shape: round;
 	box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 13%, var(--ps-card));
 }
+
 /* ---------- 块头 ---------- */
 /* 左边一整块是名字，底下那排数各自能点，右边圆钮只管展开 */
 .ps-hd {
