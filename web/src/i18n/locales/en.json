@@ -12564,7 +12564,7 @@
 		"gates": {
 			"title": "Check before pushing and opening PRs",
 			"push": "Before pushing",
-			"pushTip": "A push is refused until the checks pass, and the default branch can't be pushed to directly. Running threads follow this from their next push.",
+			"pushTip": "A push is refused until the checks pass. Only release tasks can push to the default branch directly. Running threads follow this from their next push.",
 			"pr": "Before opening a PR",
 			"prTip": "A pull request can't be opened until the checks pass. Besides the commands below, its description is checked too.",
 			"steps": "Run in order",
