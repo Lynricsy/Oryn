@@ -1053,7 +1053,7 @@ export function ThreadScreen({
 				dialog !== null ||
 				plan ||
 				firstUi ||
-				document.querySelector(":popover-open")
+				document.querySelector("[data-floating]")
 			) {
 				globalEscAt.current = null;
 				return;
