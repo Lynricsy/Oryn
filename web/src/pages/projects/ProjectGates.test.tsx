@@ -1,6 +1,6 @@
 /**
- * 推送 / 开 PR 门禁卡（M15，M24 起在项目设置「GitHub」分组）：只对绑定了 GitHub 的项目出现；回填已有门禁；
- * 没改过时不能保存，改过才发 `githubGates`（命令去空白、空命令省略、标题去 `##` 与空行）。
+ * 推送、开 PR 前的检查（M15，项目设置「GitHub」分组）：开关点了就存，命令与标题走保存条；两边互不影响，
+ * 别处改过的命令不被旧值盖掉；保存时命令去空白、空命令省略、标题去 `##` 与空行。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -30,16 +30,36 @@ const PROJECT: Project = {
 	},
 };
 
+/** 服务端上的项目；PATCH 按发来的改，`updatedAt` 对不上时和真的一样回 409。 */
+let server: Project;
 let patches: Record<string, unknown>[];
+let fail = false;
 
 function renderCard(project: Project) {
+	server = structuredClone(project);
 	patches = [];
+	fail = false;
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (input: Request) => {
-			const body = (await input.json()) as Record<string, unknown>;
+			if (input.method === "GET") return Response.json(server);
+			if (fail)
+				return Response.json(
+					{ code: "internal", message: "boom" },
+					{ status: 500 },
+				);
+			const { ifUpdatedAt, ...body } =
+				(await input.json()) as Partial<Project> & {
+					ifUpdatedAt?: number;
+				};
+			if (ifUpdatedAt !== server.updatedAt)
+				return Response.json(
+					{ code: "project_changed", message: "changed" },
+					{ status: 409 },
+				);
 			patches.push(body);
-			return Response.json({ ...project, ...body });
+			server = { ...server, ...body, updatedAt: server.updatedAt + 1 };
+			return Response.json(server);
 		}),
 	);
 	render(
@@ -48,88 +68,134 @@ function renderCard(project: Project) {
 				new QueryClient({ defaultOptions: { queries: { retry: false } } })
 			}
 		>
-			<ProjectGatesCard project={project} onCancel={() => undefined} />
+			<ProjectGatesCard project={project} />
 		</QueryClientProvider>,
 	);
 }
 
 const save = () => screen.getByRole("button", { name: T("common.save") });
 const toggle = (k: string) => screen.getByRole("switch", { name: T(k) });
-const area = (k: string) =>
-	screen.getByRole("textbox", { name: (n) => n.startsWith(T(k)) });
+const area = (k: string) => screen.getByRole("textbox", { name: T(k) });
+const noArea = (k: string) =>
+	expect(screen.queryByRole("textbox", { name: T(k) })).toBeNull();
+const type = (k: string, value: string) =>
+	fireEvent.change(area(k), { target: { value } });
+
+const ON: Project = {
+	...PROJECT,
+	githubGates: {
+		push: true,
+		pr: false,
+		fixCmd: "bun run format",
+		checkCmd: "bun run check",
+		prHeadings: ["Summary"],
+		requireClosingRef: true,
+	},
+};
 
 afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-describe("ProjectGates", () => {
-	it("GitHub 项目：门禁区出现，默认全关；没改过时保存不可用", async () => {
+describe("推送和开 PR 前先检查", () => {
+	it("两个都关着：只有两行开关，没有命令框，也没有保存", () => {
 		renderCard(PROJECT);
-		expect(await screen.findByTestId("project-gates")).toBeInTheDocument();
 		expect(toggle("github.gates.push")).not.toBeChecked();
 		expect(toggle("github.gates.pr")).not.toBeChecked();
-		expect(toggle("github.gates.requireClosingRef")).not.toBeChecked();
-		expect(save()).toBeDisabled();
-		fireEvent.click(toggle("github.gates.push"));
-		expect(save()).toBeEnabled();
+		noArea("github.gates.checkCmd");
+		expect(screen.queryByTestId("save-bar")).toBeNull();
 	});
 
-	it("改门禁：PATCH 带整理后的 githubGates", async () => {
-		renderCard(PROJECT);
-		await screen.findByTestId("project-gates");
+	it("开关点了就存，存过的命令原样带上；打开后才出现用得上的几行", async () => {
+		renderCard({
+			...PROJECT,
+			githubGates: { push: false, pr: false, checkCmd: "make check" },
+		});
 		fireEvent.click(toggle("github.gates.push"));
+		await waitFor(() => expect(patches).toHaveLength(1));
+		expect(patches[0]?.githubGates).toMatchObject({
+			push: true,
+			pr: false,
+			checkCmd: "make check",
+		});
+		await waitFor(() =>
+			expect(area("github.gates.checkCmd")).toHaveValue("make check"),
+		);
+		noArea("github.gates.testCmd");
 		fireEvent.click(toggle("github.gates.pr"));
-		fireEvent.change(area("github.gates.checkCmd"), {
-			target: { value: "  make check  " },
+		await waitFor(() => expect(patches).toHaveLength(2));
+		expect(patches[1]?.githubGates).toMatchObject({ push: true, pr: true });
+		expect(area("github.gates.testCmd")).toBeInTheDocument();
+		expect(toggle("github.gates.requireClosingRef")).not.toBeChecked();
+	});
+
+	it("命令写到一半去点开关：只存开关，字留着，保存条写明是哪一项", async () => {
+		renderCard(ON);
+		type("github.gates.checkCmd", "  make check  ");
+		expect(screen.getByTestId("save-bar")).toHaveTextContent(
+			T("github.gates.checkCmd"),
+		);
+		fireEvent.click(toggle("github.gates.push"));
+		await waitFor(() => expect(patches).toHaveLength(1));
+		expect(patches[0]?.githubGates).toMatchObject({
+			push: false,
+			checkCmd: "bun run check",
 		});
-		fireEvent.change(area("github.gates.testCmd"), {
-			target: { value: "make test" },
+		// 两个都关了，没存的那几行也还在
+		await waitFor(() => expect(toggle("github.gates.push")).not.toBeChecked());
+		expect(area("github.gates.checkCmd")).toHaveValue("  make check  ");
+		fireEvent.click(save());
+		await waitFor(() => expect(patches).toHaveLength(2));
+		expect(patches[1]?.githubGates).toMatchObject({
+			push: false,
+			checkCmd: "make check",
 		});
-		fireEvent.change(area("github.gates.prHeadings"), {
-			target: { value: "## Repro\n\nCause\n  Fix  " },
+		await waitFor(() => noArea("github.gates.checkCmd"));
+	});
+
+	it("别处刚改过命令：点开关不会把旧命令写回去", async () => {
+		renderCard(ON);
+		server = {
+			...server,
+			updatedAt: 9,
+			githubGates: { ...server.githubGates, checkCmd: "make lint" } as never,
+		};
+		fireEvent.click(toggle("github.gates.pr"));
+		await waitFor(() => expect(patches).toHaveLength(1));
+		expect(patches[0]?.githubGates).toMatchObject({
+			pr: true,
+			checkCmd: "make lint",
 		});
-		fireEvent.click(toggle("github.gates.requireClosingRef"));
+	});
+
+	it("开关没存成：弹回去，并写出原因", async () => {
+		renderCard(ON);
+		fail = true;
+		fireEvent.click(toggle("github.gates.pr"));
+		expect(await screen.findByRole("alert")).toBeInTheDocument();
+		expect(toggle("github.gates.pr")).not.toBeChecked();
+	});
+
+	it("清空命令后保存时省略该命令；标题去掉 ## 与空行", async () => {
+		renderCard({
+			...ON,
+			githubGates: { ...ON.githubGates, pr: true } as never,
+		});
+		expect(area("github.gates.prHeadings")).toHaveValue("Summary");
+		type("github.gates.fixCmd", "");
+		type("github.gates.prHeadings", "## Repro\n\nCause\n  Fix  ");
 		fireEvent.click(save());
 		await waitFor(() => expect(patches).toHaveLength(1));
 		expect(patches[0]?.githubGates).toEqual({
 			push: true,
 			pr: true,
-			checkCmd: "make check",
-			testCmd: "make test",
+			checkCmd: "bun run check",
 			prHeadings: ["Repro", "Cause", "Fix"],
 			requireClosingRef: true,
 		});
 	});
 
-	it("回填已有门禁；清空命令后保存时省略该命令", async () => {
-		renderCard({
-			...PROJECT,
-			githubGates: {
-				push: true,
-				pr: false,
-				fixCmd: "bun run format",
-				checkCmd: "bun run check",
-				prHeadings: ["Summary"],
-				requireClosingRef: true,
-			},
-		});
-		await screen.findByTestId("project-gates");
-		await waitFor(() => expect(toggle("github.gates.push")).toBeChecked());
-		expect(area("github.gates.fixCmd")).toHaveValue("bun run format");
-		expect(area("github.gates.prHeadings")).toHaveValue("Summary");
-		fireEvent.change(area("github.gates.fixCmd"), { target: { value: "" } });
-		fireEvent.click(save());
-		await waitFor(() => expect(patches).toHaveLength(1));
-		expect(patches[0]?.githubGates).toEqual({
-			push: true,
-			pr: false,
-			checkCmd: "bun run check",
-			prHeadings: ["Summary"],
-			requireClosingRef: true,
-		});
-	});
-
-	it("非 GitHub 项目：没有门禁区", () => {
+	it("非 GitHub 项目：没有这张卡", () => {
 		const { github: _g, ...plain } = PROJECT;
 		renderCard({ ...plain, repoUrl: "https://gitlab.com/acme/widgets" });
 		expect(screen.queryByTestId("project-gates")).toBeNull();

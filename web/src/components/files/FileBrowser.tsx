@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import type { Artifact } from "../../api/artifact-queries";
 import { copyToClipboard } from "../../lib/clipboard";
 import { confirmAction } from "../../lib/confirm";
+import { confirmDiscard } from "../../lib/dialog-draft";
 import {
 	baseName,
 	type FileEntry,
@@ -50,8 +51,15 @@ import {
 	TextInput,
 } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
-import { dropDrafts, moveDrafts, useDraftPaths } from "./drafts";
+import {
+	discardDraft,
+	draftKey,
+	dropDrafts,
+	moveDrafts,
+	useDraftPaths,
+} from "./drafts";
 import type { FinderKeys, FinderProps } from "./FileFinder";
+import { FileOverlay } from "./FileOverlay";
 import {
 	type DirState,
 	type FileAction,
@@ -156,6 +164,7 @@ export function FileBrowser({
 	artifactImporter,
 	renderError,
 	openFirst = false,
+	overlay = false,
 	openPath,
 	onOpened,
 	onDirtyChange,
@@ -175,6 +184,8 @@ export function FileBrowser({
 	renderError?(error: unknown, retry: () => void): ReactNode;
 	/** 左树右内容时，没有选中的文件就打开根目录里的第一个 */
 	openFirst?: boolean;
+	/** 列表与内容分两级时，点开的文件铺满整屏（手机），有没保存的改动先问再退回；上次看的文件不自己弹出来 */
+	overlay?: boolean;
 	/** 外部请求打开的文件（绝对路径）；`n` 变化即重新处理一次；`line` 给出时以源码打开并跳到该行 */
 	openPath?: { path: string; n: number; line?: number };
 	/** 第 `n` 个 `openPath` 处理完毕（已打开，或不在任何根下而放弃）；被更新的请求取代时不回调 */
@@ -427,8 +438,11 @@ export function FileBrowser({
 		}, 120);
 	});
 
-	const select = (path: string | null) => {
+	// 整屏打开只跟主人的动作走：上次看的、左树右内容时自动打开的第一个都不算
+	const [opened, setOpened] = useState(false);
+	const select = (path: string | null, byOwner = true) => {
 		if (!root) return;
+		setOpened(path !== null && byOwner);
 		// 函数式更新：外部打开请求的异步链里拿到的是旧闭包
 		setJump((j) => (j && j.path !== path ? null : j));
 		persist({ root: root.key, selected: path });
@@ -436,7 +450,8 @@ export function FileBrowser({
 	/** 列表和文件分两级时，点开、返回各放一段过渡；放完就摘掉，免得侧栏再露出来时重放 */
 	const [move, setMove] = useState("");
 	const go = (path: string | null) => {
-		if (!split) setMove(path === null ? "rail-return" : "rail-page-in");
+		if (!split && !overlay)
+			setMove(path === null ? "rail-return" : "rail-page-in");
 		select(path);
 	};
 	const onAnimationEnd = (e: AnimationEvent) => {
@@ -450,8 +465,16 @@ export function FileBrowser({
 			: undefined;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在该打开的文件变化时处理；与列表同一次提交，之后的点击不会被它顶掉
 	useLayoutEffect(() => {
-		if (first !== undefined) select(first);
+		if (first !== undefined) select(first, false);
 	}, [first]);
+
+	const back = async () => {
+		if (overlay && dirty && source && selected) {
+			if (!(await confirmDiscard(t))) return;
+			discardDraft(draftKey(source.id, selected));
+		}
+		go(null);
+	};
 
 	const download = (path: string) => {
 		const url = source?.downloadUrl(path);
@@ -868,7 +891,7 @@ export function FileBrowser({
 				source={source}
 				path={selected}
 				jumpTo={jump?.path === selected ? jump : undefined}
-				onBack={split ? undefined : () => go(null)}
+				onBack={split ? undefined : () => void back()}
 				onDownload={download}
 				onToArtifact={
 					artifactImporter?.sourceId === source.id
@@ -923,6 +946,17 @@ export function FileBrowser({
 				<div className="min-w-0 flex-1">{viewer}</div>
 			</div>
 		);
+	} else if (overlay) {
+		body = (
+			<>
+				<div className="min-h-0 flex-1 overflow-y-auto">{list}</div>
+				{opened && selected && (
+					<FileOverlay label={baseName(selected)} onBack={() => void back()}>
+						{viewer}
+					</FileOverlay>
+				)}
+			</>
+		);
 	} else {
 		body = selected ? (
 			<div
@@ -944,8 +978,8 @@ export function FileBrowser({
 	return (
 		<div ref={hostRef} className="flex h-full min-h-0 flex-col">
 			{/* 列表与内容分两级时，看文件的那一级自带返回和标题，不再压着这一条 */}
-			{(split || !selected) && header}
-			{(split || !selected) && stopped && !offlineMiss && (
+			{(split || overlay || !selected) && header}
+			{(split || overlay || !selected) && stopped && !offlineMiss && (
 				<p className="mx-2.5 mb-1.5 rounded-md bg-raised px-3 py-1.5 text-muted text-xs">
 					{q ? t("files.offline.searched") : t("files.offline.banner")}
 				</p>

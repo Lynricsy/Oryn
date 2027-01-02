@@ -1,7 +1,7 @@
 /**
- * 项目设置「Agent」（M24）：项目级中央 omp 配置（M12.2）、项目记忆开关（记忆页「项目」卡的同一行）与
- * agent 崩溃后自动续跑的项目覆盖（issue #9：继承全局 / 开 / 关）。
- * 记忆的项目列表只含未归档项目，归档项目在这里只给说明。
+ * 项目设置「Agent」（M24）：项目级中央 omp 配置（M12.2）占满窗口剩下的高度，文件列表和编辑区各滚各的；
+ * 底下是项目记忆开关与 agent 崩溃后自动续跑的项目覆盖（issue #9：继承全局 / 开 / 关），点了就生效。
+ * 窗口太矮放不下时整列才滚。记忆的项目列表只含未归档项目，归档项目在这里只给说明。
  */
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -13,18 +13,23 @@ import {
 	usePutMemoryProject,
 } from "../../../api/memory-queries";
 import { qk } from "../../../api/queries";
+import { SettingRow } from "../../../components/settings/SettingRow";
 import { useAsync } from "../../../components/settings/useAsync";
-import { Card } from "../../../components/ui/data";
-import { Button, ErrorText, Select } from "../../../components/ui/primitives";
+import { Badge, Card } from "../../../components/ui/data";
+import {
+	Button,
+	ErrorText,
+	Select,
+	Toggle,
+} from "../../../components/ui/primitives";
 import { Skeleton } from "../../../components/ui/QueryState";
 import { MemoryError } from "../../settings/agent/memory/errors";
-import { MemoryProjectRow } from "../../settings/agent/memory/ToggleCard";
-import { ProjectAgentConfigCard } from "../ProjectAgentConfig";
+import { ProjectAgentConfig } from "../ProjectAgentConfig";
 
 type AutoResumeChoice = "inherit" | "on" | "off";
 
 /** 崩溃后自动续跑：选了就 PATCH（null = 改回继承），保存后刷新项目。 */
-function AutoResumeCard({ project }: { project: Project }): ReactNode {
+function AutoResumeRow({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const qc = useQueryClient();
 	const save = useAsync();
@@ -41,13 +46,14 @@ function AutoResumeCard({ project }: { project: Project }): ReactNode {
 					),
 				});
 	return (
-		<Card title={t("projectSettings.autoResume.title")} icon="restart">
-			<div className="flex flex-col gap-2">
-				<p className="text-faint text-xs">
-					{t("projectSettings.autoResume.hint")}
-				</p>
+		<div>
+			<SettingRow
+				stack
+				title={t("projectSettings.autoResume.title")}
+				note={t("projectSettings.autoResume.hint")}
+			>
 				<Select<AutoResumeChoice>
-					className="w-56"
+					className="w-full sm:w-44"
 					aria-label={t("projectSettings.autoResume.title")}
 					value={override === undefined ? "inherit" : override ? "on" : "off"}
 					disabled={save.busy}
@@ -70,22 +76,52 @@ function AutoResumeCard({ project }: { project: Project }): ReactNode {
 						})
 					}
 				/>
-				<ErrorText error={save.error} />
-			</div>
-		</Card>
+			</SettingRow>
+			<ErrorText error={save.error} />
+		</div>
 	);
 }
 
-function MemoryCard({ project }: { project: Project }): ReactNode {
+function MemoryRow({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const q = useMemoryProjects();
 	const put = usePutMemoryProject();
 	const mine = q.data?.items.find((m) => m.projectId === project.id);
 	return (
-		<Card title={t("projectSettings.memory.title")} icon="brain">
+		<div>
+			<SettingRow
+				title={t("projectSettings.memory.title")}
+				badge={
+					mine &&
+					!mine.overridden && (
+						<Badge>{t("memoryPage.projects.followsGlobal")}</Badge>
+					)
+				}
+				tip={mine && t("projectSettings.memory.tip")}
+				note={
+					q.data &&
+					t(
+						mine
+							? "projectSettings.memory.hint"
+							: "projectSettings.memory.archived",
+					)
+				}
+			>
+				{mine ? (
+					<Toggle
+						hideLabel
+						checked={put.isPending ? put.variables.enabled : mine.enabled}
+						busy={put.isPending}
+						onChange={(enabled) => put.mutate({ id: project.id, enabled })}
+						label={t("projectSettings.memory.title")}
+					/>
+				) : (
+					q.isPending && <Skeleton variant="text" count={1} />
+				)}
+			</SettingRow>
 			{/* 记忆服务的错误码各有专门的原因与建议，留用 MemoryError，另给重试 */}
 			{q.error && (
-				<div className="flex flex-col items-start gap-2">
+				<div className="flex flex-col items-start gap-2 pb-2">
 					<MemoryError step="loadProjects" error={q.error} />
 					<Button
 						size="sm"
@@ -97,35 +133,21 @@ function MemoryCard({ project }: { project: Project }): ReactNode {
 					</Button>
 				</div>
 			)}
-			{!q.data ? (
-				q.isPending && <Skeleton variant="block" height={64} />
-			) : !mine ? (
-				<p className="text-faint text-sm">
-					{t("projectSettings.memory.archived")}
-				</p>
-			) : (
-				<div className="flex flex-col gap-2">
-					<p className="text-faint text-xs">{t("memoryPage.projects.hint")}</p>
-					<ul className="-mx-2">
-						<MemoryProjectRow
-							project={mine}
-							busy={put.isPending}
-							onChange={(enabled) => put.mutate({ id: project.id, enabled })}
-						/>
-					</ul>
-					<MemoryError step="saveProject" error={put.error} />
-				</div>
-			)}
-		</Card>
+			<MemoryError step="saveProject" error={put.error} />
+		</div>
 	);
 }
 
 export function AgentTab({ project }: { project: Project }): ReactNode {
 	return (
-		<>
-			<ProjectAgentConfigCard project={project} />
-			<MemoryCard project={project} />
-			<AutoResumeCard project={project} />
-		</>
+		<div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto pb-3 sm:pb-6">
+			<ProjectAgentConfig project={project} />
+			<Card className="shrink-0">
+				<div className="-my-2 grid max-lg:divide-y max-lg:divide-border lg:grid-cols-2 lg:gap-8">
+					<MemoryRow project={project} />
+					<AutoResumeRow project={project} />
+				</div>
+			</Card>
+		</div>
 	);
 }

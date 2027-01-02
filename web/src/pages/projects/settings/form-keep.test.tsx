@@ -142,7 +142,7 @@ describe("别处改了项目", () => {
 		await waitFor(async () => expect(await setup()).toHaveValue("theirs"));
 	});
 
-	it("门禁：没存的检查命令留着，保存时带上别处改的开关", async () => {
+	it("推送前的检查：没存的命令留着，保存时带上别处改的开关", async () => {
 		kit.projects = kit.projects.map((p) =>
 			p.id === ORYN.id
 				? {
@@ -153,17 +153,15 @@ describe("别处改了项目", () => {
 							bound: true,
 							listen: { reviews: false, comments: false, ci: false },
 						},
-						githubGates: { push: false, pr: false, prHeadings: ["修复"] },
+						githubGates: { push: true, pr: false, prHeadings: ["修复"] },
 					}
 				: p,
 		);
 		const { refetch } = mount(page("github"));
 		const gates = within(await screen.findByTestId("project-gates"));
-		const check = gates.getByLabelText(
-			new RegExp(`^${i18n.t("github.gates.checkCmd")}`),
-		);
+		const check = gates.getByLabelText(i18n.t("github.gates.checkCmd"));
 		type(check, "make check");
-		elsewhere({ githubGates: { push: true, pr: false, prHeadings: ["修复"] } });
+		elsewhere({ githubGates: { push: true, pr: true, prHeadings: ["修复"] } });
 		await act(refetch);
 		expect(check).toHaveValue("make check");
 		const card = screen.getByTestId("project-gates").parentElement;
@@ -172,7 +170,7 @@ describe("别处改了项目", () => {
 		);
 		await waitFor(() =>
 			expect(server().githubGates).toMatchObject({
-				push: true,
+				pr: true,
 				checkCmd: "make check",
 				prHeadings: ["修复"],
 			}),

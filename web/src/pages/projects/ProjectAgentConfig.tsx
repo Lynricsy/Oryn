@@ -1,16 +1,18 @@
 /**
- * 项目页的「Agent 配置」卡片（M12.2）：浏览、编辑、上传该项目的中央 omp 配置层。
- * 编辑 UI 与设置页的全局 Agent 配置同一套（`FileBrowser` + `projectAgentConfigSource`）；
- * 项目层不做密钥抽取，写入结果只有 `possible_secret` 之类的警告，逐条显示在卡片下方。
+ * 项目设置「Agent」里的文件编辑（M12.2）：浏览、编辑、上传该项目的中央 omp 配置层，占满上面给的高度。
+ * 编辑 UI 与设置页的全局 Agent 配置同一套（`FileBrowser` + `projectAgentConfigSource`）；手机上点开文件铺满整屏。
+ * 项目层不做密钥抽取，写入结果只有 `possible_secret` 之类的警告，逐条显示在编辑区下方。
  */
 import { type ReactNode, useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
+import { Link } from "react-router";
 import type { Project, Schemas } from "../../api/client";
 import { FileBrowser } from "../../components/files/FileBrowser";
-import { Callout, Card } from "../../components/ui/data";
+import { Callout } from "../../components/ui/data";
+import { InfoTip } from "../../components/ui/InfoTip";
 import { projectAgentConfigSource } from "../../lib/file-source";
 
-export function ProjectAgentConfigCard({
+export function ProjectAgentConfig({
 	project,
 }: {
 	project: Project;
@@ -25,21 +27,41 @@ export function ProjectAgentConfigCard({
 		[project.id],
 	);
 	return (
-		<Card title={t("projectsPage.agentConfig.title")} icon="file">
-			<p className="mb-3 text-muted text-xs">
-				{t("projectsPage.agentConfig.hint")}{" "}
-				{t("projectsPage.agentConfig.secretHint")}{" "}
-				{t("projectsPage.agentConfig.pushHint")}
+		<>
+			<p className="flex shrink-0 items-center gap-1.5 text-muted text-xs">
+				<span>
+					<Trans
+						i18nKey="projectsPage.agentConfig.secretHint"
+						components={{
+							secrets: (
+								<Link
+									to={`/projects/${project.id}/settings/secrets`}
+									className="text-accent-ink underline"
+								/>
+							),
+							code: <code className="font-mono" />,
+						}}
+					/>
+				</span>
+				<InfoTip
+					label={t("ui.tipOf", { name: t("projectsPage.agentConfig.title") })}
+				>
+					{t("projectsPage.agentConfig.hint")}
+				</InfoTip>
 			</p>
-			<div className="h-[28rem] overflow-hidden rounded-lg border border-border">
+			<section
+				aria-label={t("projectsPage.agentConfig.title")}
+				className="min-h-64 flex-1 overflow-hidden rounded-xl border border-border bg-panel"
+			>
 				<FileBrowser
 					sources={sources}
 					storageKey={`project.${project.id}.agent-config`}
 					openFirst
+					overlay
 				/>
-			</div>
+			</section>
 			{result && result.warnings.length > 0 && (
-				<div className="mt-2 flex flex-col gap-1.5">
+				<div className="flex shrink-0 flex-col gap-1.5">
 					{result.warnings.map((w) => (
 						<Callout key={`${w.path}:${w.line ?? 0}:${w.kind}`} tone="warn">
 							{`${w.path}${w.line ? `:${w.line}` : ""} — ${w.message}`}
@@ -47,6 +69,6 @@ export function ProjectAgentConfigCard({
 					))}
 				</div>
 			)}
-		</Card>
+		</>
 	);
 }

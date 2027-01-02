@@ -11310,11 +11310,13 @@
 		"deleteHintHosted": "The hosted repository (all branches, tags and commits), webhook, schedules, Agent config and project memory are deleted for good. Threads stay but no longer belong to this project",
 		"memory": {
 			"title": "Project memory",
-			"archived": "Archiving doesn't change the memory switch: if it was on, stored memories are still processed in the background and sent to models. To stop that, unarchive, turn memory off, then archive again, or use the master switch."
+			"archived": "Archiving doesn't change the memory switch: if it was on, stored memories are still processed in the background and sent to models. To stop that, unarchive, turn memory off, then archive again, or use the master switch.",
+			"hint": "When off, nothing is saved or recalled; running agents stop after a restart",
+			"tip": "If you turn it back on, conversations held while it was off are saved once those threads get a new message."
 		},
 		"autoResume": {
-			"title": "Auto-resume after an agent crash",
-			"hint": "When the agent process crashes mid-turn and is restarted, finish the interrupted turn automatically, at most once per turn. Turn this off if tools with side effects shouldn't be retried from an uncertain state.",
+			"title": "Auto-resume after a crash",
+			"hint": "Finishes the interrupted turn; tools with side effects may run twice",
 			"inherit": "Use global setting",
 			"inheritWith": "Use global setting ({{value}})",
 			"on": "On",
@@ -11322,7 +11324,7 @@
 		},
 		"github": {
 			"noneTitle": "Not a GitHub repository",
-			"noneBody": "Set the repository URL to https://github.com/<owner>/<repo> to configure event forwarding, triggers and push gates here.",
+			"noneBody": "Set the repository URL to https://github.com/<owner>/<repo> to choose what's sent to threads, add triggers and set checks before pushing.",
 			"editRepo": "Change repository URL"
 		},
 		"untrusted": {
@@ -11441,9 +11443,8 @@
 		"empty": "No projects yet. A project ties a repo to its environment and scripts.",
 		"agentConfig": {
 			"title": "Agent config",
-			"hint": "Applies only to this project's orbs; the layout matches a repo's .omp/ (rules/, skills/, mcp.json, config.yml, agents/, prompts/, …). Entries here win over the repo's own .omp/ and the global agent config with the same name; changes apply to new orbs and on the next wake.",
-			"secretHint": "Don't put tokens in files directly: create an environment-mode secret under Secrets, then write ${VARIABLE_NAME} in mcp.json.",
-			"pushHint": "Import from a local directory with `oryn config push --project <project name>`."
+			"hint": "Applies only to this project's orbs; the layout matches a repo's .omp/. Entries here win over the repo's own and the global config with the same name, and take effect on new orbs and the next wake-up. You can also import a local folder with oryn config push --project <name>.",
+			"secretHint": "Keep tokens out of files: <secrets>add an environment variable</secrets> and refer to it as <code>${NAME}</code>"
 		},
 		"ssh": {
 			"title": "SSH hosts",
@@ -12467,9 +12468,11 @@
 			"moved": "The repository may have moved. Change the URL or choose again from GitHub.",
 			"connect": "Connect GitHub first",
 			"listen": {
-				"reviews": "Deliver review feedback",
-				"comments": "Deliver comments",
-				"ci": "Deliver CI failures"
+				"title": "Send to thread",
+				"tip": "When a thread's pull request gets one of these, it's sent to that thread to handle.",
+				"reviews": "Review feedback",
+				"comments": "Comments",
+				"ci": "CI failures"
 			},
 			"bindStatus": {
 				"not_found": "My account can't read {{repo}}: it doesn't exist, or this account has no access to it.",
@@ -12482,13 +12485,11 @@
 		"triggers": {
 			"title": "Triggers",
 			"new": "New",
-			"empty": "No triggers yet. When a trigger matches, Oryn starts a thread and attaches the issue as a data block after the prompt.",
+			"empty": "No triggers yet",
 			"paused": "Off",
 			"runCount": "Ran {{n}} times",
 			"lastRun": "Last {{when}}",
 			"enable": "Enable \"{{name}}\"",
-			"edit": "Edit \"{{name}}\"",
-			"delete": "Delete \"{{name}}\"",
 			"deleteConfirm": "Delete trigger \"{{name}}\"?",
 			"deleteConfirmBody": "Threads it already started are kept.",
 			"newTitle": "New trigger",
@@ -12516,9 +12517,9 @@
 			"prompt": "Prompt",
 			"promptHint": "Variables: {{vars}}. The issue's title, body, author, labels and the triggering comment are attached after the prompt as a data block.",
 			"startFrom": "Start from a preset",
-			"presetGates": "This preset comes with push and pull request gates. Applying them replaces this project's current gates.",
-			"presetGatesApply": "Apply the gates to this project",
-			"presetGatesApplied": "Gates applied",
+			"presetGates": "This preset also checks before pushing and opening PRs. Applying that replaces this project's current checks.",
+			"presetGatesApply": "Apply the checks to this project",
+			"presetGatesApplied": "Checks applied",
 			"sectionDrivers": "Who can drive it",
 			"drivers": {
 				"label": "Drivers",
@@ -12556,22 +12557,28 @@
 			"maxDurationHint": "When it runs out, the current turn is aborted and you're notified. Leave empty for no limit.",
 			"maxDurationNone": "No limit",
 			"releasePrefix": "Version commit prefix",
-			"releasePrefixHint": "Only workflow runs whose head commit message starts with this are handled."
+			"releasePrefixHint": "Only workflow runs whose head commit message starts with this are handled.",
+			"tip": "A matching event starts a new thread, with the issue content after the prompt.",
+			"more": "More actions for {{name}}"
 		},
 		"gates": {
-			"title": "Push and pull request gates",
-			"intro": "Enforced by the egress proxy: before pushing or opening a pull request, the agent must pass the commands below with github_prepare.",
-			"push": "Push gate",
-			"pr": "Pull request gate",
-			"fixCmd": "Fix command",
-			"fixCmdHint": "For example a formatter. Its changes are folded into the HEAD commit.",
-			"checkCmd": "Check command",
-			"checkCmdHint": "Runs before a push, 600 second limit.",
-			"testCmd": "Test command",
-			"testCmdHint": "Also runs before a pull request, 3600 second limit.",
-			"prHeadings": "Required pull request headings",
-			"prHeadingsHint": "One per line, without ##.",
-			"requireClosingRef": "Pull request body must contain Fixes, Closes or Resolves #N"
+			"title": "Check before pushing and opening PRs",
+			"push": "Before pushing",
+			"pushTip": "A push is refused until the checks pass. The agent runs the commands below with github_prepare first.",
+			"pr": "Before opening a PR",
+			"prTip": "A pull request can't be opened until the checks pass. Besides the commands below, its description is checked too.",
+			"steps": "Run in order",
+			"fixCmd": "Fix",
+			"fixCmdHint": "Changes go into the last commit",
+			"checkCmd": "Check",
+			"checkCmdHint": "10 minute limit",
+			"testCmd": "Test",
+			"testCmdHint": "Only before a PR, 1 hour limit",
+			"prBody": "PR description",
+			"prHeadings": "Required headings",
+			"prHeadingsHint": "One level-2 heading per line, without ##",
+			"requireClosingRef": "Must close an issue",
+			"requireClosingRefHint": "Fixes, Closes or Resolves #N"
 		},
 		"task": {
 			"issue": {
