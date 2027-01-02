@@ -625,6 +625,9 @@ func (s *Service) boxThreadsChanged() {
 // threadRetired 通知线程已归档或删除（M30：销毁它名下的沙箱；Config.ThreadRetired 为 nil 时无操作）。
 func (s *Service) threadRetired(id string, deleted bool) {
 	s.recoveryVersions.Delete(id)
+	if v, ok := s.recoveryWaits.Load(id); ok {
+		v.(*recoveryWait).cancel()
+	}
 	if h := s.heldAnswers.Load(); h != nil {
 		h.reconcile(id)
 	}

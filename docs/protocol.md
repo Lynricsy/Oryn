@@ -7890,7 +7890,8 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 
 - `GET /api/v1/settings/quota-recovery`、`PUT /api/v1/settings/quota-recovery` 只允许主人网页会话（不含恢复会话）及设备，整体读写 `{enabled: boolean}`。迁移 `0210_quota_recovery.sql` 只加 `owner.quota_recovery`，已有和新建主人都默认关。关闭时与开关同事务停下所有未发出的等待，保留 `disabled` 卡；已写出的回合不被打断。重开不会启动旧卡，手动「继续」用下方 `continue`。开关不改变 agent 崩溃恢复设置。
 - `entryId` 指向主会话里原先失败的消息。普通模型报错不提供额度卡。手动停止等待保留 `stopped/owner_stopped`（不等了，可换角色或手动重试），主人发消息或用普通菜单换角色、模型、思考程度保留 `stopped/owner_took_over`（无动作，运行时也保留），都不再调度或提醒。每线程只留最近一次登记。
-- `POST /api/v1/threads/{id}/recovery/role` 传 `{id,revision,role}` 或 `{id,revision,provider,modelId}`，只接受带 `change_role` 的卡。废掉旧认领后由 Core 的 `oryn_select_model` 写来源；`model_switching` 未确认时不启动。选好后 204，`model_selected` 立即排入安全接续，不再等旧额度。确认前失败或超时为 `model_unavailable` 或 `model_switch_failed`，不会恢复旧等待；新模型不符或启动被拒为 `model_start_failed`。后续变化看 `index.patch`，204 不代表模型已经应答。
+- `POST /api/v1/threads/{id}/recovery/role` 传 `{id,revision,role}` 或 `{id,revision,provider,modelId}`，只接受带 `change_role` 的卡。204 表示已受理。环境未就绪时先持久化目标并显示 `model_waking`，真正写给 Core 后才开始计算选择超时。`oryn_select_model` 写来源；`model_switching` 未确认时不启动，`model_selected` 立即排入安全接续，不再等旧额度。确认前失败或超时为 `model_unavailable` 或 `model_switch_failed`，不会恢复旧等待；新模型不符或启动被拒为 `model_start_failed`。后续变化看 `index.patch`。
+- 自动到点时工作区已收起：`stopped/workspace_saved`，可 `continue` 或 `change_role`，不会自行建机。仅主人点过的换角色、继续、手动重试可以还原。唤醒和还原期间仍可停止；机器没醒或没还原成功看 `wake_failed` 和 `wakeReason`。核对同一次还原、目标环境、会话文件与失败消息父链，内容不符时 `workspace_changed`，不再写出。恢复同一环境的其他工作区不等于为其他线程派发任务。默认收起期限 168 小时，大于自动等待上限 24 小时；没有新增回收豁免。
 - `POST /api/v1/threads/{id}/recovery/retry` 传 `{id,revision}`，仅 `retry` 动作可用，受理返回 204。`manual_retry` 是主人明确要求的原生重试，可能重放工具，不可由网页自动补发。两条接口都仅主人可用，过期卡返回 409；普通菜单不走此接口，不会自动启动。
 
 ### 换账号、重新登录和额度提醒
@@ -7900,7 +7901,9 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - `GET /api/v1/recovery/login?provider=...`（`listLoginRecoveries`）返回 `[{threadId,id,revision,title}]`，数量取数组长度。只在登录成功处展示。不提醒的卡不在此列。
 - `POST /api/v1/recovery/login`（`decideLoginRecoveries`）传 `{provider,action,items:[{threadId,id,revision}]}`，`continue` 传全部或选中的卡，`dismiss` 关闭这批提示。空列表、重复线程、缺版本返回 400。按请求顺序返回 `[{threadId,status,reason?}]`。每条独立核对：`continued`（已安排，不代表已送到模型）、`dismissed`（已关闭）、`changed/recovery_changed`（旧版本、已接手、已归档或供应商不符，不算出错）、`failed/storage_error`（该条写失败）。`login_dismissed` 仍可从线程原卡用最新版本继续。主人主动继续后为 `login_continue`，重新核额，仍检查预算、父链和工具重放安全性。模拟数据 `oryn.mock.recovery=login_ready`。
 - `Schedule` 和 `ThreadScheduleSummary` 的 `quotaWait` 表示待补的一次性定时，只含 `reason` 与可选的 `resumeAt`，不显示内部下一次复查时间。运行记录 `skipped` 的 `error` 为 `quota_waiting` 或 `quota_stopped: <原因>`（包括 `thread_archived`、`owner_completed`）；未知原因按未跑成展示，不直接显示代码。删除线程照常级联清理。
-- 等待不算完成或出错。派发只在原操作记录补一条 UTC 进展，不开启回合；最终再按原登记结算。普通等待、加入队列、自动恢复以及补跑延期不另通知。核实超过三分钟仍无法确认且回合确已停下，才按原开关提醒一次，确认等待后补一次进展。同组停下只提醒一次。站内 `Notification.recovery` 返回 `{provider,phase,reason,count,resumeAt?}`，`provider` 是发生错误时的供应商标识。`body` 为空；对外通知渠道保留可读短句。时间戳均为 UTC 毫秒，由客户端按当地时间显示。`view_budget`、`view_environment`、`view_previous` 是查看动作，`continue` 是登录后的主动继续，不等同于手动 `retry`。
+- 等待不算完成或出错。派发只在原操作记录补一条 UTC 进展，不开启回合。已记录等待后，主人停下、接手或关闭自动接着做，则回报派发方 `aborted`、`stoppedBy: owner` 和具体原因，不当普通模型失败处理。
+- 确认等待时同一供应商、窗口、额度范围和恢复时刻只提醒一次；超过三分钟仍在查且回合静止时先给中性提示，确认后静默更新同一条。停下另按原因区分。后来加入只改数量和名单。沿用现有开关、静音和在看不提醒规则。已发送的 Telegram 消息在能核实原绑定时原地编辑，不另发一条；没有静默替换能力的外部渠道不补发。加入队列、自动恢复及延后补跑不另提醒。
+- 站内 `Notification.recovery` 为 `{provider,providerName,phase,reason,count,resumeAt?,tasks:[{threadId,title}]}`，`provider` 是发生错误时的供应商标识，`body` 为空。WS `notification` 的 `silentUpdate: true` 只更新原列表项和仍在显示的提示，不增加未读、不重新弹出、不重置倒计时。时间戳为 UTC 毫秒，客户端按当地时间显示。`continue` 是主人明确继续，不等同于允许重放工具的手动 `retry`。
 
 ## 换人查
 

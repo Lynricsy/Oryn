@@ -103,6 +103,166 @@ func TestReportQuotaWait(t *testing.T) {
 	}
 }
 
+// 协调者和 Bot 都已记下「不用重派」。即使错过主人操作的事件，重启后也要逐份说清原因。
+func TestReportQuotaOwnerEndsWait(t *testing.T) {
+	for _, tc := range []struct{ reason, want string }{
+		{"owner_stopped", "主人停止了等待"},
+		{"owner_took_over", "主人已接手"},
+		{"disabled", "主人关闭了自动接续"},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			s := newQuotaReports(t)
+			sp := s.space("dispatcher", "")
+			s.chatA = s.spaceChat(sp)
+			id, a, b := s.w.ID, ids.New("rep"), ids.New("rep")
+			s.exec(t, `UPDATE threads SET space_id=? WHERE id=?`, sp.ID, id)
+			first, second := tt.User(s.wrote(s.chatA, a, "go")), tt.Steer(s.wrote(s.chatB, b, "also"))
+			failed := tt.Reply("", "error", "PRIVATE")
+			require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), first, second, failed))
+			at := s.c.nowMs() + time.Hour.Milliseconds()
+			s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+				VALUES (?,'r','s.jsonl',?,'PRIVATE','m','waiting','quota',?,?,?)`, id, failed["id"], s.c.nowMs(), at, at)
+			s.happens(threads.StateError)
+			require.Len(t, s.actions(), 2)
+			switch tc.reason {
+			case "owner_stopped":
+				n, err := s.st.Q.StopWaitingRecovery(s.ctx, db.StopWaitingRecoveryParams{ThreadID: id, ID: "r", Revision: 1})
+				require.NoError(t, err)
+				require.EqualValues(t, 1, n)
+			case "owner_took_over":
+				n, err := s.st.Q.MarkRecoveryHistory(s.ctx, db.MarkRecoveryHistoryParams{ThreadID: id, Reason: tc.reason})
+				require.NoError(t, err)
+				require.EqualValues(t, 1, n)
+				// 失败条目已不在活动分支，原派发没有结束记录，不能拿主人的回复来报。
+				require.NoError(t, s.st.Q.SetThreadLeaf(s.ctx, db.SetThreadLeafParams{ID: id, LeafEntryID: new(second["id"].(string))}))
+				require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), tt.User("owner"), tt.Reply("PRIVATE OWNER", "stop", "")))
+			case "disabled":
+				_, err := s.st.Q.DisablePendingRecoveries(s.ctx)
+				require.NoError(t, err)
+				require.NoError(t, s.th.ConfigureRecovery(s.ctx, quota.New(quota.Config{})))
+				require.False(t, s.th.AutomaticRecovery())
+			}
+
+			s.in.set(s.in.fail, s.chatB.ID, true)
+			s.c = s.restart()
+			s.rested(id)
+			s.c.settleRestedReports(s.ctx)
+			s.consumed(s.chatA)
+			s.deferred(s.chatB)
+			retry := s.in.texts(s.chatB.ID)
+			s.in.set(s.in.fail, s.chatB.ID, false)
+			s.clk.Add(reportBackoffMax)
+			s.c = s.restart()
+			s.c.retryReports(s.ctx)
+			s.c.RecoveryChanged(id)
+			s.c.processReports(s.ctx)
+			for _, chat := range []struct{ id, gen string }{{s.chatA.ID, a}, {s.chatB.ID, b}} {
+				got := s.in.texts(chat.id)
+				require.Len(t, got, 1)
+				require.Contains(t, got[0], "("+chat.gen+")")
+				require.Contains(t, got[0], `"outcome":"aborted"`)
+				require.Contains(t, got[0], `"stoppedBy":"owner"`)
+				require.NotContains(t, got[0], `"error":`)
+				require.Contains(t, got[0], `"notice":"`+tc.want)
+				require.Contains(t, got[0], "不要重派")
+				require.NotContains(t, got[0], "PRIVATE")
+				if chat.gen == b {
+					require.Equal(t, retry, got)
+				}
+			}
+			s.consumed(s.chatB)
+			s.c = s.restart()
+			s.c.settleRestedReports(s.ctx)
+			s.c.retryReports(s.ctx)
+			require.False(t, s.hasReport(id))
+			require.Empty(t, s.in.texts(s.chatA.ID))
+			require.Empty(t, s.in.texts(s.chatB.ID))
+		})
+	}
+}
+
+// 新派发与旧卡同毫秒、同线程、同收件方，只有派发代号不同。
+func TestReportQuotaHistoryNotForReplacement(t *testing.T) {
+	s := newQuotaReports(t)
+	id := s.w.ID
+	s.wrote(s.chatA, ids.New("rep"), "old")
+	at := s.c.nowMs() + time.Hour.Milliseconds()
+	s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+		VALUES (?,'r','s.jsonl','old','lab','m','waiting','quota',?,?,?)`, id, s.c.nowMs(), at, at)
+	s.happens(threads.StateError)
+	require.Len(t, s.actions(), 1)
+	s.exec(t, `UPDATE thread_recoveries SET phase='stopped',reason='owner_stopped',due_at=NULL,resume_at=NULL WHERE thread_id=?`, id)
+	gen := ids.New("rep")
+	s.happens(threads.StateError, tt.User(s.wrote(s.chatA, gen, "new")), tt.Reply("", "error", "new failure"))
+	got := s.one(s.chatA)
+	require.Contains(t, got, "("+gen+")")
+	require.Contains(t, got, `"outcome":"error"`)
+	require.Contains(t, got, "new failure")
+	require.NotContains(t, got, "stoppedBy")
+}
+
+// 退回修改期间主人结束等待，不能误报最初的成功，也不能因还在等主人定而扣下。
+func TestReportQuotaOwnerEndsReviewFix(t *testing.T) {
+	s := newQuotaReports(t)
+	id, gen := s.w.ID, ids.New("rep")
+	s.c.SetReviews(&fakeReviews{hold: true})
+	require.NoError(t, s.st.Q.SaveThreadReview(s.ctx, db.SaveThreadReviewParams{ThreadID: id, Enabled: true, State: "asking", Role: "owl", Works: "[]", Allowed: 2, Backs: 1}))
+	failed := tt.Reply("", "error", "PRIVATE")
+	require.NoError(t, tt.Append(s.ctx, s.st, id, s.c.nowMs(), tt.User(s.wrote(s.chatA, gen, "task")), tt.Reply("original", "stop", ""), tt.User("fix"), failed))
+	at := s.c.nowMs() + time.Hour.Milliseconds()
+	s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+		VALUES (?,'r','s.jsonl',?,'lab','m','waiting','quota',?,?,?)`, id, failed["id"], s.c.nowMs(), at, at)
+	s.happens(threads.StateError)
+	s.exec(t, `UPDATE thread_recoveries SET phase='stopped',reason='owner_stopped',due_at=NULL,resume_at=NULL WHERE thread_id=?`, id)
+	s.c.RecoveryChanged(id)
+	s.c.processReports(s.ctx)
+	got := s.in.texts(s.chatA.ID)
+	require.Len(t, got, 1)
+	require.Contains(t, got[0], `"outcome":"aborted"`)
+	require.Contains(t, got[0], `"result":"unfinished"`)
+	require.NotContains(t, got[0], "original")
+	s.consumed(s.chatA)
+}
+
+func TestReportQuotaWaitNotForQueuedSend(t *testing.T) {
+	s := newQuotaReports(t)
+	id, gen := s.w.ID, ids.New("rep")
+	s.wrote(s.chatA, ids.New("rep"), "first")
+	require.NoError(t, s.st.Q.UpsertThreadReport(s.ctx, db.UpsertThreadReportParams{ThreadID: id, ReportTo: s.chatB.ID, RequestedAt: s.c.nowMs(), Gen: gen}))
+	require.NoError(t, s.st.Q.InsertThreadSend(s.ctx, db.InsertThreadSendParams{ThreadID: id, Key: "snd_b", State: "queued", Frame: []byte(`{"type":"prompt"}`),
+		Attachments: "[]", Tag: gen, Peer: s.chatB.ID, CreatedAt: s.c.nowMs()}))
+	at := s.c.nowMs() + time.Hour.Milliseconds()
+	s.exec(t, `INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since,due_at,resume_at)
+		VALUES (?,'r','s.jsonl','first','lab','m','waiting','quota',?,?,?)`, id, s.c.nowMs(), at, at)
+	s.happens(threads.StateError)
+	rows := s.actions()
+	require.Len(t, rows, 1)
+	require.Equal(t, s.chatA.ID, *rows[0].TargetThreadID)
+	s.exec(t, `UPDATE thread_recoveries SET phase='stopped',reason='owner_stopped',due_at=NULL,resume_at=NULL WHERE thread_id=?`, id)
+	s.c.RecoveryChanged(id)
+	s.c.processReports(s.ctx)
+	require.Contains(t, s.one(s.chatA), `"stoppedBy":"owner"`)
+	require.Empty(t, s.in.texts(s.chatB.ID))
+	_, ok := s.reportTo(id, s.chatB.ID)
+	require.True(t, ok)
+}
+
+// 关着且没有历史卡时与原逻辑一样直接交付带标签的失败帧，不等条目、也不改写原因。
+func TestReportQuotaOffWithoutCard(t *testing.T) {
+	s := newQuotaReports(t)
+	require.NoError(t, s.th.ConfigureRecovery(s.ctx, quota.New(quota.Config{})))
+	require.False(t, s.th.RecoveryEnabled())
+	gen := ids.New("rep")
+	s.wrote(s.chatA, gen, "go")
+	s.c.setArmed(gen, 0, "")
+	s.c.TurnEnded(threads.TurnEvent{ThreadID: s.w.ID, Tag: gen, Status: threads.TurnError, HasText: true, Error: "quota exceeded"})
+	s.c.processReports(s.ctx)
+	got := s.one(s.chatA)
+	require.Contains(t, got, "is now error ("+gen+")")
+	require.Contains(t, got, `"outcome":"error","error":"quota exceeded"`)
+	require.Empty(t, s.actions())
+}
+
 // prompt_result 先到，登记和失败条目随后才落库；清除登记后即使没有状态变化也应重查，查完再报。
 func TestReportQuotaLateEntriesAndReview(t *testing.T) {
 	s := newQuotaReports(t)

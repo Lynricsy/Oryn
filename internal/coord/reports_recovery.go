@@ -8,29 +8,29 @@ import (
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/store/db"
+	"github.com/Lynricsy/Oryn/internal/threads"
 )
 
 var errReportPending = errors.New("thread recovery pending")
 
 // reportRecovery 查当前派发能不能结算。等待期内原来的 TurnEnded 只说明第一次尝试结束了，
 // 接续没有新的派发标签；之后同重启一样，按原登记和活动分支上的投递证据找结果。
-func (s *Service) reportRecovery(ctx context.Context, r db.ThreadReport) (stopped, wait bool) {
+func (s *Service) reportRecovery(ctx context.Context, r db.ThreadReport) (stop *threads.TurnEvent, wait bool) {
 	if !s.th.RecoveryEnabled() {
-		return false, false
+		return nil, false
 	}
-	rec, err := s.st.Reader().GetThreadRecovery(ctx, r.ThreadID)
+	rec, err := s.st.Reader().GetRecoveryCard(ctx, r.ThreadID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, false
+		return nil, false
 	}
 	if err == nil {
-		// 重投回报时只认第一次投出前的停止，不把新一轮的等待、失败算给旧派发。
 		if rec.DueAt == nil {
-			stopped = rec.Phase == "stopped" && rec.Since >= r.RequestedAt && (rec.Attempt > 0 || rec.ResumeAt != nil) &&
-				(r.ReportedAt == nil || rec.Since <= *r.ReportedAt)
-			return stopped, false
-		}
-		if r.Phase != phaseWaiting && r.Phase != phaseLate {
-			return false, false
+			stop, err = s.reportRecoveryStop(ctx, r, rec)
+			if err == nil {
+				return stop, false
+			}
+		} else if r.Phase != phaseWaiting && r.Phase != phaseLate {
+			return nil, false
 		}
 	}
 	s.disarm(r.Gen)
@@ -41,12 +41,49 @@ func (s *Service) reportRecovery(ctx context.Context, r db.ThreadReport) (stoppe
 			slog.Warn("coord: 记录派发线程等待额度失败", "thread", r.ThreadID, "err", err)
 		}
 	}
-	return false, true
+	return nil, true
+}
+
+// 主人操作留下的是展示卡，不再有到期时间，也可能没有尝试次数。只认这份派发在本轮
+// 等待期间留下的进展，不能按线程或时间猜：同一个收件方可能在同一毫秒换了派发。
+func (s *Service) reportRecoveryStop(ctx context.Context, r db.ThreadReport, rec db.ThreadRecovery) (*threads.TurnEvent, error) {
+	if rec.Phase != "stopped" || rec.Since < r.RequestedAt || r.ReportedAt != nil && rec.Since > *r.ReportedAt {
+		return nil, nil
+	}
+	var why string
+	switch rec.Reason {
+	case "owner_stopped":
+		why = "主人停止了等待额度"
+	case "owner_took_over":
+		why = "主人已接手，线程不再等待额度"
+	case "disabled":
+		why = "主人关闭了自动接续，线程不再等待额度"
+	default:
+		if rec.Attempt == 0 && rec.ResumeAt == nil {
+			return nil, nil
+		}
+		return &threads.TurnEvent{ThreadID: r.ThreadID, Status: threads.TurnError, HasText: true, Error: "任务已停下，没能接着做"}, nil
+	}
+	var recorded bool
+	err := s.st.ReadDB.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM coord_actions WHERE id='cac_' || substr(?,5)
+		AND actor_thread_id=? AND target_thread_id=? AND ts>=?
+	)`, r.Gen, r.ThreadID, r.ReportTo, rec.Since).Scan(&recorded)
+	if err != nil || !recorded {
+		return nil, err
+	}
+	return &threads.TurnEvent{ThreadID: r.ThreadID, Status: threads.TurnAborted, Stop: threads.Stopper{Kind: threads.StoppedByOwner},
+		HasText: true, Error: why + "。除非主人要求，否则不要重派。"}, nil
 }
 
 // 进展只写操作记录，不唤醒派发方，不带线程标题、错误原文或账号信息。范围外连状态也不记。
 func (s *Service) recordReportWait(ctx context.Context, r db.ThreadReport, rec db.ThreadRecovery) error {
 	q := s.st.Reader()
+	// 同一线程上尚未写出的另一份派发不属于这次等待，不能给它留下停止凭据。
+	n, err := q.CountWaitingTaggedSends(ctx, db.CountWaitingTaggedSendsParams{ThreadID: r.ThreadID, Tag: r.Gen})
+	if err != nil || n != 0 {
+		return err
+	}
 	to, err := q.GetThread(ctx, r.ReportTo)
 	if err != nil || to.ArchivedAt != nil {
 		return err

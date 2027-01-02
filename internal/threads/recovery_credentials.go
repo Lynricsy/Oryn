@@ -109,6 +109,10 @@ func (w *recoveryWorker) applyCredentialQuota(ctx context.Context, r db.ThreadRe
 	now := w.now()
 	p := db.ClassifyThreadRecoveryParams{Phase: "waiting", Reason: "quota", WindowLabel: r.WindowLabel, WindowMs: r.WindowMs, WindowScope: r.WindowScope, ResumeAt: &now, DueAt: &now}
 	switch status.State {
+	case apigen.QuotaAvailable:
+		if r.Reason == "login_continue" {
+			p.Reason = "manual_continue"
+		}
 	case apigen.QuotaExhausted:
 		p = initialQuotaDecision(status, r.Since, now)
 	case apigen.QuotaUnknown:

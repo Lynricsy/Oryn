@@ -159,6 +159,7 @@ type Service struct {
 	recoveryCards    atomic.Bool
 	recoverySettings sync.Mutex
 	recoveryVersions sync.Map // threadID → 已通知的登记版本，防止每条普通消息都触发收尾
+	recoveryWaits    sync.Map // threadID → 正在等环境的领取；停止、换代时及时让出唤醒名额
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -1288,6 +1289,12 @@ func (s *Service) publish(ctx context.Context, id string) {
 	}
 	s.out().IndexUpsert(api)
 	if s.RecoveryEnabled() && row.Kind == KindWork {
+		if value, ok := s.recoveryWaits.Load(id); ok {
+			wait := value.(*recoveryWait)
+			if r := api.Recovery; r == nil || r.ID != wait.id || r.Revision != wait.revision {
+				wait.cancel()
+			}
+		}
 		if r := api.Recovery; r != nil {
 			version := struct {
 				id  string
