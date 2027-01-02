@@ -26,8 +26,9 @@ export function ProjectAgentConfig({
 		() => [projectAgentConfigSource(project.id, setResult)],
 		[project.id],
 	);
+	// 弹着键盘时至少占满看得到的高度：搜文件、改文件时整块都给它，下面的设置滚下去再看
 	return (
-		<>
+		<div className="flex min-h-[min(100%,var(--kb-inset)*100)] shrink-0 grow flex-col gap-3">
 			<p className="flex shrink-0 items-center gap-1.5 text-muted text-xs">
 				<span>
 					<Trans
@@ -51,7 +52,7 @@ export function ProjectAgentConfig({
 			</p>
 			<section
 				aria-label={t("projectsPage.agentConfig.title")}
-				className="min-h-64 flex-1 overflow-hidden rounded-lg border border-border bg-panel"
+				className="h-0 min-h-64 grow overflow-hidden rounded-lg border border-border bg-panel"
 			>
 				<FileBrowser
 					sources={sources}
@@ -69,6 +70,6 @@ export function ProjectAgentConfig({
 					))}
 				</div>
 			)}
-		</>
+		</div>
 	);
 }

@@ -384,6 +384,9 @@ test("Agent 页：键盘弹出后文件列表整块露在键盘上面，滚到�
 			return b ? b.y + b.height : Number.POSITIVE_INFINITY;
 		})
 		.toBeLessThanOrEqual(keyboardTop);
+	// 看得到的高度都给文件列表，底下的设置让到后面
+	const b = await box.boundingBox();
+	expect(keyboardTop - (b ? b.y + b.height : 0)).toBeLessThan(40);
 });
 
 test("手机整屏编辑时来了通知：竖着横着都不盖住返回和保存", async ({
