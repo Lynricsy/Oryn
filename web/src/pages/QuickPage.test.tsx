@@ -367,6 +367,20 @@ describe("快速提问小窗", () => {
 			expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
 		});
 
+		it("不认识 popover 的旧系统：查浮层不抛错，照常收起", () => {
+			const find = document.querySelector.bind(document);
+			const spy = vi
+				.spyOn(document, "querySelector")
+				.mockImplementation((s: string) => {
+					if (s.includes(":popover-open")) throw new SyntaxError(s);
+					return find(s);
+				});
+			esc();
+			vi.advanceTimersByTime(DOUBLE_ESC_MS);
+			expect(h.quickHost.hide).toHaveBeenCalledTimes(1);
+			spy.mockRestore();
+		});
+
 		it("第二下被中断 / 回退认领时不收起；没人认领就当场收起", () => {
 			// 模拟输入框的双击 Esc：第二下 preventDefault（注册在小窗之后，验证不依赖监听器顺序）
 			let presses = 0;
