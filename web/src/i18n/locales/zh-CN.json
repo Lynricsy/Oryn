@@ -2028,6 +2028,7 @@
 			}
 		},
 		"deleteForksLose": "从它分叉出去的线程也会看不到这些附件。",
+		"deleteForksMayLose": "如果有从它分叉出去的线程，那边也会看不到这些附件。",
 		"deleteConfirmBodyRunner": "对话和附件会删掉，找不回来。电脑上的文件不动，已经记进长期记忆的也不删。",
 		"deleteConfirmBodyMissing": "对话、附件和它独占的环境会一并删除，找不回来。已经记进长期记忆的不删。现在找不到这个环境，没法确认里面还有什么。",
 		"deleted": "已删除「{{title}}」"

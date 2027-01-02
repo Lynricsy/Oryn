@@ -407,6 +407,7 @@ export function ForkDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const navigate = useNavigate();
 	const [env, setEnv] = useState<"share" | "copy">("share");
 	const orb = useOrbOf(threadId);
@@ -430,6 +431,10 @@ export function ForkDialog({
 							try {
 								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
+								// 附件列表里标着哪些被分叉用着，刚多了一条
+								void qc.invalidateQueries({
+									queryKey: ["attachments", threadId],
+								});
 								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
 								if (!open.current || location.pathname !== from) {
 									if (open.current) onClose();
