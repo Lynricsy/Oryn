@@ -3946,7 +3946,10 @@ export class MockServer {
 									resumeAt: r.reason === "disabled" ? now : undefined,
 									attempt: 0,
 									wakeAttempts: 0,
-									actions: ["stop_waiting", "change_role"],
+									actions:
+										r.reason === "disabled"
+											? ["stop_waiting"]
+											: ["stop_waiting", "change_role"],
 								},
 				});
 				if (action === "continue") void this.launchRecovery(threadId);
@@ -4013,7 +4016,8 @@ export class MockServer {
 					attempt: 0,
 					maxAttempts: recovery.maxAttempts,
 					wakeAttempts: 0,
-					actions: ["stop_waiting", "change_role"],
+					// 已经受理，没发出之前只能停
+					actions: ["stop_waiting"],
 				};
 				if (selection) {
 					if ("code" in selection || this.legacyThreads.has(thread.id)) {

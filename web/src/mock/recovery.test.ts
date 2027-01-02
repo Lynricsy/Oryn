@@ -95,6 +95,7 @@ it("旧卡不能停止等待，停下后保留原失败条目，只有新版本�
 	expect(retry).toMatchObject({
 		phase: "waiting",
 		reason: "manual_retry",
+		actions: ["stop_waiting"],
 		entryId: r.entryId,
 	});
 	expect(retry.id).not.toBe(stopped.id);
@@ -250,6 +251,7 @@ it("开关默认关，关掉后再打开不复活，单卡继续核对供应商�
 	expect(await card()).toMatchObject({
 		phase: "waiting",
 		reason: "manual_continue",
+		actions: ["stop_waiting"],
 	});
 });
 
