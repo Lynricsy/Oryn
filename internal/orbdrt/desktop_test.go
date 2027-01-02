@@ -153,6 +153,10 @@ func procEnv(t *testing.T, pid int) map[string]string {
 }
 
 func openDesk(t *testing.T, cp *fakeCP) (*link.Stream, apigen.LinkDeskReply) {
+	return openDeskWithClipboard(t, cp, false)
+}
+
+func openDeskWithClipboard(t *testing.T, cp *fakeCP, clipboard bool) (*link.Stream, apigen.LinkDeskReply) {
 	t.Helper()
 	cp.ctlNow(t)
 	cp.mu.Lock()
@@ -160,7 +164,7 @@ func openDesk(t *testing.T, cp *fakeCP) (*link.Stream, apigen.LinkDeskReply) {
 	cp.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	st, err := sess.Open(ctx, link.StreamHeader{T: link.StreamDesk})
+	st, err := sess.Open(ctx, link.StreamHeader{T: link.StreamDesk, Clipboard: clipboard})
 	require.NoError(t, err)
 	line, err := st.ReadLine(4096)
 	require.NoError(t, err)
@@ -261,11 +265,21 @@ func TestDesktopDisplaySupervision(t *testing.T) {
 	}, args[1:])
 	assert.NotEqual(t, ":1", procEnv(t, pid)["DISPLAY"], "Xvnc itself runs without DISPLAY")
 
+	displayID := func() string {
+		st, reply := openDeskWithClipboard(t, e.cp, true)
+		defer st.Close()
+		require.NotNil(t, reply.DisplayID)
+		require.NotEmpty(t, *reply.DisplayID)
+		return *reply.DisplayID
+	}
+	before := displayID()
+	assert.Equal(t, before, displayID(), "同一显示重连")
 	// 杀掉 Xvnc：显示失效，退避后恢复。
 	require.NoError(t, killProcess(pid))
 	e.wait("display lost", displayIs(false))
 	e.wait("display back", displayIs(true))
 	assert.NotEqual(t, pid, e.xvncPid())
+	assert.NotEqual(t, before, displayID(), "重建后不沿用上一个显示里的粘贴记录")
 }
 
 // TestDesktopDbus（M25）：显示栈里起 session dbus，agent 拿到总线与无障碍环境；没有 dbus-daemon 时桌面照常就绪。

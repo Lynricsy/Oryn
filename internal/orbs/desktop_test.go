@@ -382,8 +382,9 @@ func TestDialDesk(t *testing.T) {
 	ctx := context.Background()
 	orb, _ := h.readyOrb(drv, "")
 
-	conn, err := h.svc.DialDesk(ctx, orb.ID, "")
+	conn, err := h.svc.DialDesk(ctx, orb.ID, "", true)
 	require.NoError(t, err)
+	assert.False(t, conn.Clipboard, "旧 orbd 未确认时保持原始 RFB")
 	banner := make([]byte, 12)
 	_, err = io.ReadFull(conn, banner)
 	require.NoError(t, err)
@@ -398,19 +399,19 @@ func TestDialDesk(t *testing.T) {
 
 	for m, code := range map[string]string{"unavailable": "display_unavailable", "bare": "failed", "silent": "timeout"} {
 		mode.Store(m)
-		_, err := h.svc.DialDesk(ctx, orb.ID, "")
+		_, err := h.svc.DialDesk(ctx, orb.ID, "", false)
 		var de *DeskDialError
 		require.ErrorAs(t, err, &de, m)
 		assert.Equal(t, code, de.Code, m)
 	}
-	_, err = h.svc.DialDesk(ctx, "orb-missing", "")
+	_, err = h.svc.DialDesk(ctx, "orb-missing", "", false)
 	assert.ErrorIs(t, err, ErrOrbNotReady)
 
 	drv.mu.Lock()
 	drv.features = []string{FeatureFS}
 	drv.mu.Unlock()
 	oldOrb, _ := h.readyOrb(drv, "")
-	_, err = h.svc.DialDesk(ctx, oldOrb.ID, "")
+	_, err = h.svc.DialDesk(ctx, oldOrb.ID, "", false)
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
 	assert.ErrorIs(t, h.svc.SendProfileMode(ctx, oldOrb.ID, apigen.LinkCtlProfileModeParams{}), ErrOrbdOutdated)
 

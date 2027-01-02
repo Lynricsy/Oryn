@@ -1836,6 +1836,38 @@ export class MockServer {
 		try {
 			if (globalThis.localStorage?.getItem("oryn.debug") === "1")
 				(globalThis as { __orynMock?: MockServer }).__orynMock = this;
+			const phase = globalThis.localStorage?.getItem("oryn.mock.recovery");
+			const demo = this.threads.get(MAIN_THREAD);
+			if (demo && (phase === "waiting" || phase === "stopped")) {
+				const since = Date.now();
+				const resumeAt =
+					since + (phase === "waiting" ? 2 * 60_000 : 3 * 86_400_000);
+				demo.state = "error";
+				demo.recovery = {
+					id: "rec_demo",
+					revision: 1,
+					phase,
+					reason: phase === "waiting" ? "quota" : "weekly",
+					provider: demo.model?.provider ?? "demo",
+					model: demo.model?.id ?? "demo",
+					role: demo.modelRole,
+					groupId: "demo",
+					window:
+						phase === "waiting"
+							? { label: "5 小时", windowMs: 18_000_000 }
+							: { label: "7 天", windowMs: 604_800_000 },
+					since,
+					resumeAt,
+					...(phase === "waiting" ? { checkAt: resumeAt } : {}),
+					attempt: 0,
+					maxAttempts: 3,
+					wakeAttempts: 0,
+					actions:
+						phase === "waiting"
+							? ["stop_waiting", "change_role"]
+							: ["change_role", "wait"],
+				};
+			}
 		} catch {
 			// 无 localStorage
 		}

@@ -29,7 +29,7 @@ func TestDialDeskScreen(t *testing.T) {
 	orb, _ := h.readyOrb(drv, "")
 
 	for _, c := range []struct{ arg, want string }{{"", ""}, {MainScreen, ""}, {"bot1", "bot1"}} {
-		conn, err := h.svc.DialDesk(ctx, orb.ID, c.arg)
+		conn, err := h.svc.DialDesk(ctx, orb.ID, c.arg, false)
 		require.NoError(t, err, c.arg)
 		assert.Equal(t, c.want, <-screens, c.arg)
 		_ = conn.Close()
@@ -39,10 +39,10 @@ func TestDialDeskScreen(t *testing.T) {
 	drv.features = []string{FeatureDesktop}
 	drv.mu.Unlock()
 	oldOrb, _ := h.readyOrb(drv, "")
-	_, err := h.svc.DialDesk(ctx, oldOrb.ID, "bot1")
+	_, err := h.svc.DialDesk(ctx, oldOrb.ID, "bot1", false)
 	assert.ErrorIs(t, err, ErrOrbdOutdated)
 	assert.ErrorIs(t, h.svc.SendProfileMode(ctx, oldOrb.ID, apigen.LinkCtlProfileModeParams{Screen: new("bot1")}), ErrOrbdOutdated)
-	conn, err := h.svc.DialDesk(ctx, oldOrb.ID, "")
+	conn, err := h.svc.DialDesk(ctx, oldOrb.ID, "", false)
 	require.NoError(t, err, "旧 orbd 的 main 照旧")
 	_ = conn.Close()
 }
