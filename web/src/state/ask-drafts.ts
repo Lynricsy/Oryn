@@ -12,6 +12,7 @@ import { useCallback } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { inert, ownWords } from "../lib/ask-secret";
+import { holdsOnUnload } from "../lib/leave-page";
 
 /** 提问里的一题（ask 的题目、表单的字段；input / editor 只有一题）。 */
 export interface AskField {
@@ -136,8 +137,9 @@ function onBeforeUnload(e: BeforeUnloadEvent): void {
 const isWritten = (a: AskDraftAnswer) =>
 	(a.text.trim() !== "" && a.text !== a.from) || a.selected.length > 0;
 // 刷新或关掉页面就没了：由浏览器先问一句（换页不丢，不问）
+let held = false;
 store.subscribe((drafts) => {
-	const held = Object.values(drafts).some((list) =>
+	held = Object.values(drafts).some((list) =>
 		list.some(
 			(d) => d.answers.some(isWritten) && !(d.sent?.stored && !d.sent.edited),
 		),
@@ -145,6 +147,7 @@ store.subscribe((drafts) => {
 	if (held) window.addEventListener("beforeunload", onBeforeUnload);
 	else window.removeEventListener("beforeunload", onBeforeUnload);
 });
+holdsOnUnload(() => held);
 
 export function useAskDrafts(threadId: string): readonly AskDraft[] {
 	return useStore(store, (s) => s[threadId] ?? NONE);

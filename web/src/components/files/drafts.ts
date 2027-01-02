@@ -8,6 +8,7 @@ import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { createStore } from "zustand/vanilla";
 import { isWithin } from "../../lib/file-source";
+import { holdsOnUnload } from "../../lib/leave-page";
 
 export interface Draft {
 	text: string;
@@ -176,3 +177,4 @@ function syncUnloadGuard({ drafts }: DraftsState) {
 	else window.removeEventListener("beforeunload", onBeforeUnload);
 }
 draftStore.subscribe(syncUnloadGuard);
+holdsOnUnload(() => guarded);

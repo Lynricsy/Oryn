@@ -21,6 +21,7 @@ import { openPalette } from "../palette/palette-state";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { useSettingsNavInSidebar } from "./MorePane";
+import { NewVersionRow } from "./NewVersion";
 import { SectionPanes } from "./SectionPanes";
 import { SectionTabBar, tabBarHeight } from "./SectionTabBar";
 import { SidebarBrandRow, SidebarChromeRow } from "./WindowControls";
@@ -78,6 +79,7 @@ export const Sidebar = memo(function Sidebar({
 			</SidebarBrandRow>
 			{/* 设置目录自带搜索，两个搜索框叠在一起分不清 */}
 			{!settingsNav && <SidebarSearch />}
+			<NewVersionRow />
 			<SectionPanes />
 			{!rail && <SectionTabBar tone={tone} safeBottom={safeBottom} />}
 		</nav>

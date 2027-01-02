@@ -30,6 +30,7 @@ const WEBKIT = [
 	"inbox-keys.e2e.ts",
 	"lightbox-fit.e2e.ts",
 	"long-io.e2e.ts",
+	"new-version.e2e.ts",
 	"project-settings.e2e.ts",
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",

@@ -4,7 +4,7 @@
  * 弹窗开着时也能操作（`ToastLayer`），不盖住弹窗里能点的（`toast-place.ts`）。
  * 最上面一张的右上角与屏幕圆角同心（`.dc-tr`，离边 12px），其余保持令牌圆角。
  */
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useIntentNavigation } from "../../lib/intent";
 import { leaveThen } from "../../lib/leave-page";
@@ -19,6 +19,8 @@ import {
 	readTargetOf,
 	useNotifications,
 } from "../../state/notifications";
+import { useWebBuild } from "../../state/web-build";
+import { NewVersionCard } from "../layout/NewVersion";
 import { Icon } from "../ui/icons";
 import { Button, IconButton } from "../ui/primitives";
 import { ToastLayer, useToastFocusReturn } from "../ui/ToastLayer";
@@ -92,15 +94,22 @@ export function NotificationToasts(): ReactNode {
 	// `--under` 是页头下面，按真实的页头量（`toast-place.ts`），这里写的是没有页头时用的。手机横竖都放在那里：
 	// 横幅停留 6 秒，不能挡住返回、标题和视图按钮
 	const compact = useBreakpoint() === "compact";
+	const build = useWebBuild((s) => s.card);
+	const shown = useMemo(
+		() => (build ? [...toasts, build] : toasts),
+		[toasts, build],
+	);
 	const layer = useRef<HTMLElement>(null);
-	const held = useToastPlace(layer, toasts) === "held";
+	// 「已更新」的小卡停得久，电脑和横屏上也让开页头那排按钮；手机竖屏本来就在页头下面
+	const home = build && !compact ? "under" : "top";
+	const held = useToastPlace(layer, shown, home) === "held";
 	useLayoutEffect(() => {
 		notificationsStore.getState().holdToasts(held);
 		return () => notificationsStore.getState().holdToasts(false);
 	}, [held]);
 	return (
 		<ToastLayer id="toast-layer-notify">
-			{toasts.length > 0 && (
+			{shown.length > 0 && (
 				<section
 					ref={layer}
 					aria-label={t("notify.toastRegion")}
@@ -109,6 +118,7 @@ export function NotificationToasts(): ReactNode {
 					{toasts.map((n) => (
 						<Toast key={n.id} n={n} />
 					))}
+					{build && <NewVersionCard held={held} />}
 				</section>
 			)}
 		</ToastLayer>

@@ -1,0 +1,91 @@
+/* 出来时把下面的列表推下去，高度和它一起走 */
+.nv-slot {
+	display: grid;
+	flex: none;
+	grid-template-rows: 1fr;
+}
+.nv-clip {
+	min-height: 0;
+	overflow: hidden;
+}
+:where(:root:not([data-motion="reduce"])) .nv-slot[data-entering] {
+	animation: nv-in 0.28s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+@keyframes nv-in {
+	from {
+		grid-template-rows: 0fr;
+		opacity: 0;
+	}
+}
+.nv-row {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	width: calc(100% - 20px);
+	height: 32px;
+	margin: 1px 10px 8px;
+	padding: 0 10px 0 6px;
+	border-radius: var(--r-lg);
+	background: color-mix(in oklab, var(--panel) 72%, transparent);
+	box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--text) 9%, transparent);
+	color: var(--text);
+	font-size: 0.8125rem;
+	text-align: left;
+	transition:
+		background-color 0.15s,
+		scale 0.15s;
+}
+.nv-row:hover {
+	background: var(--panel);
+}
+.nv-row:active {
+	scale: 0.985;
+}
+.nv-mark {
+	display: grid;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	place-items: center;
+	border-radius: 99px;
+	background: color-mix(in oklab, var(--brand) 16%, transparent);
+	color: var(--accent-ink);
+}
+.nv-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	font-weight: 560;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.nv-go {
+	flex: none;
+	color: var(--accent-ink);
+	font-weight: 600;
+}
+.nv-row[data-phone] {
+	gap: 11px;
+	width: calc(100% - 2 * var(--ps-gut));
+	height: 48px;
+	margin: 2px var(--ps-gut);
+	padding: 0 16px 0 10px;
+	border-radius: 20px;
+	background: var(--ps-card);
+	font-size: 0.9375rem;
+}
+.nv-row[data-phone] .nv-mark {
+	width: 28px;
+	height: 28px;
+}
+.ps[data-land] .nv-row[data-phone] {
+	gap: 6px;
+	height: 44px;
+	padding: 0 12px 0 8px;
+	font-size: 0.8125rem;
+}
+.ps[data-land] .nv-row[data-phone] .nv-mark {
+	width: 24px;
+	height: 24px;
+}

@@ -21,6 +21,7 @@ import {
 	parentPath,
 } from "../../lib/file-source";
 import { formatBytes } from "../../lib/format";
+import { holdsOnUnload } from "../../lib/leave-page";
 import { Badge, Meter, type Tone } from "../ui/data";
 import { FileTypeIcon } from "../ui/FileTypeIcon";
 import {
@@ -206,6 +207,18 @@ export function useUploads(onUploaded: (dir: string) => void): Uploads {
 			map.clear();
 		};
 	}, []);
+
+	useEffect(
+		() =>
+			holdsOnUnload(
+				() =>
+					itemsRef.current.some(
+						(i) => i.status === "uploading" || i.status === "queued",
+					),
+				"upload",
+			),
+		[],
+	);
 
 	const patch = useCallback((id: number, p: Partial<UploadItem>) => {
 		setItems((list) => list.map((it) => (it.id === id ? { ...it, ...p } : it)));

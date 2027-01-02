@@ -106,10 +106,11 @@ function headBottom({ left, right }: Box): number | undefined {
 	return undefined;
 }
 
-/** `layer` 的样式按 `data-at` 定位；`shown` 是此刻有几条（有增减就重新放）。 */
+/** `layer` 的样式按 `data-at` 定位；`shown` 是此刻有几条（有增减就重新放）；`home` 是没有弹窗时放哪儿。 */
 export function useToastPlace(
 	layer: RefObject<HTMLElement | null>,
 	shown: readonly unknown[],
+	home: "top" | "under" = "top",
 ): ToastPlace {
 	const [place, setPlace] = useState<ToastPlace>("top");
 	const any = shown.length > 0;
@@ -124,7 +125,7 @@ export function useToastPlace(
 			return el.getBoundingClientRect();
 		};
 		const choose = (): ToastPlace => {
-			if (modalHosts().length === 0) return "top";
+			if (modalHosts().length === 0) return home;
 			const now = el.dataset.at;
 			const screen = {
 				left: 0,
@@ -160,7 +161,7 @@ export function useToastPlace(
 			};
 			// 已经在右下、还放得下就不挪
 			const spots: Spot[] =
-				now === "bottom" ? ["bottom", "top"] : ["top", "bottom"];
+				now === "bottom" ? ["bottom", home] : [home, "bottom"];
 			return spots.find(fits) ?? "held";
 		};
 		const measure = () => {
@@ -211,6 +212,6 @@ export function useToastPlace(
 			document.removeEventListener("animationend", moved);
 			document.removeEventListener("transitionend", moved);
 		};
-	}, [layer, any, shown]);
+	}, [layer, any, shown, home]);
 	return place;
 }

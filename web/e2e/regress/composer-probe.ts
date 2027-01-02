@@ -95,11 +95,14 @@ export async function open(page: Page, path: string) {
 						}
 					: Socket,
 		});
+		const real = globalThis.fetch.bind(globalThis);
 		let send = globalThis.fetch;
 		const wrapped: typeof fetch = async (input, init) => {
 			const req = input instanceof Request ? input : new Request(input, init);
 			const path = new URL(req.url).pathname.replace("/api/v1/", "");
 			if (down) throw new TypeError("Failed to fetch");
+			// 页内 mock 不认的请求又会转回这一层，直接走真的
+			if (!new URL(req.url).pathname.startsWith("/api/")) return real(req);
 			if (probe.draftDown && req.method === "PUT" && /draft$/.test(path))
 				throw new TypeError("Failed to fetch");
 			if (held === `${req.method} ${path}`) {

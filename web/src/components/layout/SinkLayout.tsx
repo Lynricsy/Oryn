@@ -113,6 +113,9 @@ function marked(): boolean {
 	return !!st && st[SIDEBAR_MARK] === true;
 }
 
+/** 已经在退的那条标记。放在组件外：侧栏开着时刷新，外壳会连着挂载两次，各退一步就退出了网站。 */
+let leaving: unknown = null;
+
 /** 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示圆角、投影（`.sink-edge`）。 */
 function markMoving(card: HTMLElement, open: boolean) {
 	card.toggleAttribute("data-dragging", !open && sinkRest(window) !== "closed");
@@ -193,6 +196,9 @@ export function SinkLayout({
 		}
 		if (!marked()) return;
 		unwinding.current = true;
+		// 历史没动过时 `history.state` 一直是同一个对象
+		if (window.history.state === leaving) return;
+		leaving = window.history.state;
 		window.history.back();
 	}, [open, sink]);
 

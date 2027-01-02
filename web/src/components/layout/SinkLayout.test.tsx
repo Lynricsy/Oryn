@@ -218,6 +218,15 @@ describe("开关", () => {
 		back.mockRestore();
 	});
 
+	it("侧栏开着时刷新：外壳连着挂载两次，标记也只退一次", () => {
+		const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+		window.history.replaceState({ idx: 0, orynSidebar: true }, "");
+		mount().unmount();
+		mount();
+		expect(back).toHaveBeenCalledTimes(1);
+		back.mockRestore();
+	});
+
 	it("返回键（popstate 离开标记）关闭；关闭状态落到残留标记上自动再退一步", () => {
 		const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
 		mount();
