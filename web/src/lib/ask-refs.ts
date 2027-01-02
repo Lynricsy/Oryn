@@ -167,6 +167,14 @@ export function allPictured(
 export const PICTURE_TILES =
 	"grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-2";
 
+/** 选项写成一句话里的名字（「你选了：…」）：图不写出来，只有图的写图的说明。 */
+export const optionName = (label: string): string =>
+	askPlainText(
+		richNodesToPlainText(optionParts([{ kind: "text", text: label }]).text),
+	)
+		.replace(/\s+/g, " ")
+		.trim();
+
 /** 只要文字的地方（工具卡标题、回执）：引用留下它的文字。 */
 export function askPlainText(text: string): string {
 	return askTokens(text)

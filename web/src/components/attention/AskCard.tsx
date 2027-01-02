@@ -2,7 +2,10 @@
  * 等主人的一件事：谁、从哪段对话来的、要做什么、点了会怎样、按钮。收件箱、手机首页、快速作答用的是同一张。
  * 头像那行、后果那句和按钮一直露着，只滚中间。内容见 `lib/ask-view.ts`。
  */
+import type { TFunction } from "i18next";
 import {
+	type FocusEvent,
+	type MouseEvent,
 	type ReactNode,
 	type RefObject,
 	useLayoutEffect,
@@ -12,12 +15,15 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { optionName } from "../../lib/ask-refs";
 import {
 	type AskMark,
 	type AskView,
 	askLine,
 	askViewOf,
+	fitsHome,
 } from "../../lib/ask-view";
+import { type HeldMine, heldOf, isActive } from "../../lib/held";
 import {
 	type WaitingEntry,
 	waitingActHref,
@@ -25,18 +31,22 @@ import {
 } from "../../lib/inbox";
 import { plainSnippet } from "../../lib/plain-snippet";
 import { dropAskDraft } from "../../state/ask-drafts";
+import { useHeldAnswers } from "../../state/held-answers";
 import { useIndex } from "../../state/stores";
-import { AskFormBody } from "../thread/AskFormView";
+import { picturesStore } from "../../state/viewing-pictures";
+import { AskFormBody, type AskPicked } from "../thread/AskFormView";
 import { AskProse, AskScope } from "../thread/AskRich";
 import { WorkspaceDeletionNote } from "../thread/WorkspaceDeletionNote";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, ErrorText } from "../ui/primitives";
-import { AskQuestions, AskText } from "./AskAnswer";
+import { SETTLE_MS } from "../ui/twice";
+import { type AskAnswerSend, AskQuestions, AskText } from "./AskAnswer";
 import { AskExhibit } from "./AskExhibit";
 import { ASK_BUTTON, AskKey, AskVerdict } from "./AskVerdict";
 import { useAskSend } from "./ask-reply";
 import { AskFace, useAskWho } from "./ask-who";
 import "./ask-card.css";
+import { AnsweredBar, Tick } from "./Held";
 import { Waited } from "./Waited";
 
 /** 长内容下面还有几行没露出来，按折行以后的算；框里滚、外面滚都算。 */
@@ -96,23 +106,125 @@ export function AskSettled({
 			data-ask-settled=""
 			className={`ask-swap flex min-h-[60px] shrink-0 items-center gap-2.5 font-medium text-fg text-sm ${className}`}
 		>
-			<svg
-				viewBox="0 0 16 16"
-				width="18"
-				height="18"
-				fill="none"
-				stroke="currentColor"
-				strokeWidth="1.8"
-				strokeLinecap="round"
-				strokeLinejoin="round"
-				aria-hidden="true"
-				className="shrink-0 text-ok"
-			>
-				<path className="ask-check" d="M3 8.5 6.5 12 13 4.5" />
-			</svg>
+			<Tick />
 			<span className="min-w-0 truncate">{text}</span>
 		</div>
 	);
+}
+
+/** 表单答完写的两句：送出去以后的，和还能撤回时的（写出选了、写了什么）。 */
+function formSaid(
+	picked: AskPicked | undefined,
+	t: TFunction,
+): [done: string, said: string] {
+	const sent = t("attention.ask.sent");
+	if (!picked) return [sent, sent];
+	const { count, labels, text } = picked;
+	if (count > 1) {
+		const all = t("attention.ask.answeredAll", { count });
+		return [all, all];
+	}
+	const chose = t("attention.ask.chose", {
+		label: labels.map(optionName).join(t("attention.held.sep")),
+	});
+	if (text) return [sent, t("attention.held.wrote", { text })];
+	if (labels.length === 0) return [sent, sent];
+	return [labels.length === 1 ? chose : sent, chose];
+}
+
+/**
+ * 卡还是这张，答法变了（服务端晚一步才认出这是提问，「打开对话」换成选项）：刚换上的 {@link SETTLE_MS} 内不接点击，
+ * 本来要点「打开对话」的那一下不能算成作答。撤回、没送成时按钮从「撤回」底下换回来，也一样：连点的第二下不能落在
+ * 「不用答了」上。
+ */
+function useSwap(
+	card: RefObject<HTMLElement | null>,
+	kind: string,
+	/** 底栏正被答了什么的那一条盖着 */
+	covered: boolean,
+	onSwap: ((card: HTMLElement, by: number) => void) | undefined,
+): (e: MouseEvent) => void {
+	const at = useRef(Number.NEGATIVE_INFINITY);
+	const last = useRef({ kind, covered, height: 0 });
+	// 每次提交都记下高度，换的那一次才知道高了多少
+	useLayoutEffect(() => {
+		const el = card.current;
+		if (!el) return;
+		const before = last.current;
+		last.current = { kind, covered, height: el.offsetHeight };
+		if (before.covered && !covered) at.current = performance.now();
+		if (before.kind === kind) return;
+		at.current = performance.now();
+		onSwap?.(el, last.current.height - before.height);
+	});
+	return (e) => {
+		if (performance.now() - at.current >= SETTLE_MS) return;
+		e.preventDefault();
+		e.stopPropagation();
+	};
+}
+
+const CONTROLS =
+	"a, button, input, textarea, select, label, iframe, summary, [tabindex], [contenteditable]";
+
+/** 答完了（还能撤回也算）：卡里的都不能再点、不能再写，只有图还能点开看。 */
+function useAtRest(body: RefObject<HTMLElement | null>, over: boolean): void {
+	useLayoutEffect(() => {
+		const el = body.current;
+		if (!over || !el) return;
+		const still = new Set<Element>();
+		const rest = () => {
+			for (const x of el.querySelectorAll(CONTROLS)) {
+				// 带图的选项整块留着，点它由 `onClickCapture` 拦
+				if (x.closest(".ask-pic") || x.querySelector(".ask-pic")) continue;
+				if (x.hasAttribute("inert")) continue;
+				x.setAttribute("inert", "");
+				still.add(x);
+			}
+		};
+		rest();
+		const watch = new MutationObserver(rest);
+		watch.observe(el, { childList: true, subtree: true });
+		return () => {
+			watch.disconnect();
+			for (const x of still) x.removeAttribute("inert");
+		};
+	}, [body, over]);
+}
+
+/**
+ * 用键盘答的：刚按的那个不能用了，焦点交给「撤回」；撤回以后交还给选过的那个。
+ * 焦点已经去了别处、或正开着灯箱的，不动它。
+ */
+function useFocusUndo(
+	card: RefObject<HTMLElement | null>,
+	covered: boolean,
+): { onFocus: () => void; onBlur: (e: FocusEvent) => void } {
+	const own = useRef(false);
+	const was = useRef(covered);
+	useLayoutEffect(() => {
+		const el = card.current;
+		if (!el || was.current === covered) return;
+		was.current = covered;
+		const at = document.activeElement;
+		const lost = at === document.body || (covered && el.contains(at));
+		if (!own.current || !lost || picturesStore.getState().session) return;
+		const to = covered
+			? ["[data-ask-undo]"]
+			: ["[data-ask-picked], input:checked", "[data-ask-option], textarea"];
+		to.map((x) => el.querySelector<HTMLElement>(x))
+			.find(Boolean)
+			?.focus({ preventScroll: true });
+	}, [card, covered]);
+	return {
+		onFocus: () => {
+			own.current = true;
+		},
+		// 按钮停用、拿掉时也会失焦，那时没有去处
+		onBlur: (e) => {
+			if (e.relatedTarget) own.current = false;
+		},
+	};
 }
 
 export function AskCard({
@@ -122,10 +234,13 @@ export function AskCard({
 	corner,
 	settled,
 	footer,
+	lost,
 	onSending,
 	onSettled,
+	onHeld,
 	onOpen,
 	onLater,
+	onSwap,
 }: {
 	entry: WaitingEntry;
 	/** 等待时长的基准（分钟钟） */
@@ -137,36 +252,52 @@ export function AskCard({
 	settled?: string | undefined;
 	/** 代替按钮（别处答掉了） */
 	footer?: ReactNode;
+	/** 提问已经不在了，答了作为消息发给它 */
+	lost?: boolean;
 	/** 开始交、没交上去 */
 	onSending?: (on: boolean) => void;
 	/** `text` 是办完写的那句；`elsewhere` 别处先答了 */
 	onSettled: (text: string, elsewhere: boolean) => void;
+	/** 服务端存下了，还能撤回 */
+	onHeld?: () => void;
 	/** 弹窗里点去对话：要先收起弹窗 */
 	onOpen?: (href: string) => void;
 	/** 首页放不下的：点开弹窗再答 */
 	onLater?: () => void;
+	/** 在原处换了答法，高了多少（见 {@link useSwap}） */
+	onSwap?: (card: HTMLElement, by: number) => void;
 }): ReactNode {
 	const { t } = useTranslation();
 	const view = useMemo(() => askViewOf(entry, t, now), [entry, t, now]);
 	const { name, from } = useAskWho(entry);
 	const threads = useIndex((s) => s.threads);
 	const href = waitingEntryHref(entry, threads);
-	const { busy, failed, send: deliver } = useAskSend(entry);
+	const { body: ask, note, detail } = view;
+	const { busy, failed, send: deliver } = useAskSend(entry, ask, lost);
+	const records = useHeldAnswers();
+	const held = useMemo(() => heldOf(records.values(), entry), [records, entry]);
+	// 送到了也留着答的那一行，和卡片一起收走，不先换回按钮
+	const waiting =
+		held && (isActive(held.answer) || held.answer.state === "sent")
+			? held
+			: undefined;
+	const reason = held?.answer.state === "failed" ? held.answer.reason : null;
 	const body = useRef<HTMLDivElement>(null);
 	const [full, setFull] = useState(false);
 	const [more, setMore] = useState(false);
 	const lines = useLinesLeft(body, full);
 	const dialog = where === "dialog";
 	const pad = dialog ? "px-5" : "px-4";
-	const over = settled !== undefined || footer !== undefined;
+	const over =
+		settled !== undefined || footer !== undefined || waiting !== undefined;
 	const dim = `transition-opacity duration-200 ${over ? "opacity-45" : ""}`;
-	const { body: ask, note, detail } = view;
-	const send = (reply: Parameters<typeof deliver>[0], done: string) => {
+	const send: AskAnswerSend = (reply, done, said = done) => {
 		// 办完了、别处答掉了的卡还留在眼前，怎么点都不再交
 		if (over) return;
 		onSending?.(true);
-		void deliver(reply).then((result) => {
+		void deliver(reply, said).then((result) => {
 			if (result === "failed") return onSending?.(false);
+			if (result === "held") return onHeld?.();
 			// 交上去了，写过的不再留着（不然刷新时还问要不要保存）
 			if (result === "done" && ask.is !== "act" && ask.is !== "go")
 				dropAskDraft(
@@ -177,15 +308,43 @@ export function AskCard({
 		});
 	};
 	const later = onLater && !fitsHome(view) ? onLater : undefined;
+	// 表单自己滚中间、自己带底栏：外面不再滚一层（矮屏上「提交」会看不见），下面也不再空一截
+	const form = ask.is === "form";
+	const end =
+		form && !reason && !view.footnotes
+			? "pb-0"
+			: note && !later
+				? "pb-1"
+				: dialog
+					? "pb-4"
+					: "pb-3.5";
+	// 盖上去的那条和原来的按钮一样高、在同一行，不压到上面的选项
+	const row = form ? "py-2.5" : dialog ? "pt-1 pb-4" : "pt-1 pb-3.5";
 	const line = askLine(view);
 	const wipe = view.exhibits.find((e) => e.is === "wipe")?.wipe;
+	const card = useRef<HTMLElement>(null);
+	const swap = useSwap(card, ask.is, waiting !== undefined, onSwap);
+	useAtRest(body, over);
+	const focus = useFocusUndo(card, waiting !== undefined);
 	return (
 		<article
+			ref={card}
+			{...focus}
+			onClickCapture={swap}
+			// 按住回车不放：答了又撤、撤了又答
+			onKeyDownCapture={(e) => {
+				if (
+					e.repeat &&
+					e.key === "Enter" &&
+					(e.target as Element).closest("button, a")
+				)
+					e.preventDefault();
+			}}
 			data-ask-card={entry.key}
 			data-where={where}
 			data-full={full ? "" : undefined}
 			aria-label={`${name}：${plainSnippet(line.text).text}`}
-			className={`ask-card flex min-h-0 min-w-0 flex-col ${dialog ? "[--ask-title:1.125rem]" : "rounded-lg border border-border bg-panel shadow-xs [--ask-title:1rem]"}`}
+			className={`ask-card relative flex min-h-0 min-w-0 flex-col ${dialog ? "[--ask-title:1.125rem]" : "rounded-lg border border-border bg-panel shadow-xs [--ask-title:1rem]"}`}
 		>
 			<header
 				className={`flex min-w-0 shrink-0 items-center gap-3 pb-2.5 ${pad} ${dialog ? "pt-4" : "pt-3.5"} ${dim}`}
@@ -212,8 +371,12 @@ export function AskCard({
 			<div
 				ref={body}
 				data-ask-body=""
-				inert={over}
-				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? "overflow-y-auto overscroll-contain pt-1.5" : "pt-0.5"} ${pad} ${note && !later ? "pb-1" : dialog ? "pb-4" : "pb-3.5"} ${dim}`}
+				onClickCapture={(e) => {
+					if (!over || (e.target as Element).closest(".ask-pic")) return;
+					e.preventDefault();
+					e.stopPropagation();
+				}}
+				className={`flex min-h-0 min-w-0 flex-col gap-3.5 ${dialog ? (form ? "pt-1.5" : "overflow-y-auto overscroll-contain pt-1.5") : "pt-0.5"} ${pad} ${end} ${dim}`}
 			>
 				<Scoped entry={entry} view={view}>
 					{view.title &&
@@ -282,27 +445,45 @@ export function AskCard({
 								/>
 							)}
 							{ask.is === "form" && (
-								<div className="-mx-4 flex min-h-0 flex-col">
+								<div data-ask-form="" className="-mx-4 flex min-h-0 flex-col">
 									<AskFormBody
 										threadId={entry.threadId}
 										req={ask.req}
-										answer={(response) =>
-											send({ via: "ui", response }, t("attention.ask.sent"))
+										answer={(response, _, picked) =>
+											send({ via: "ui", response }, ...formSaid(picked, t))
 										}
 									/>
 								</div>
 							)}
-							{view.footnotes && (
-								<div className="-mt-1 flex flex-col gap-1 text-xs">
-									{view.footnotes.map((f) => (
-										<p
-											key={f.text}
-											className={`m-0 ${f.expired ? "text-err" : "text-faint"}`}
-										>
-											{f.text}
-										</p>
-									))}
-								</div>
+							{reason === "undelivered" || reason === "unconfirmed" ? (
+								<Again
+									unsure={reason === "unconfirmed"}
+									retry={
+										// 点了就答的那种；要先选好再交的，它自己有提交按钮
+										held?.mine &&
+										ask.is === "questions" &&
+										ask.questions.length === 1 &&
+										!ask.questions[0]?.multi &&
+										reason === "undelivered"
+											? held.mine
+											: undefined
+									}
+									busy={busy !== null}
+									send={send}
+								/>
+							) : (
+								view.footnotes && (
+									<div className="-mt-1 flex flex-col gap-1 text-xs">
+										{view.footnotes.map((f) => (
+											<p
+												key={f.text}
+												className={`m-0 ${f.expired ? "text-err" : "text-faint"}`}
+											>
+												{f.text}
+											</p>
+										))}
+									</div>
+								)
 							)}
 							{detail && more && (
 								<div className="ask-swap border-border border-t pt-3.5 text-xs leading-relaxed">
@@ -415,8 +596,19 @@ export function AskCard({
 					)}
 				</div>
 			)}
-			{settled !== undefined ? (
-				<AskSettled text={settled} className={pad} />
+			{waiting ? (
+				<AnsweredBar
+					key={waiting.answer.id}
+					text={waiting.mine?.said ?? settled ?? ""}
+					held={waiting}
+					className={`${pad} ${row}`}
+				/>
+			) : settled !== undefined ? (
+				ask.is === "act" || ask.is === "go" ? (
+					<AskSettled text={settled} className={pad} />
+				) : (
+					<AnsweredBar text={settled} className={`${pad} ${row}`} />
+				)
 			) : footer !== undefined ? (
 				footer
 			) : (
@@ -464,6 +656,43 @@ export function AskCard({
 				)
 			)}
 		</article>
+	);
+}
+
+/** 上次没送到，或不确定送到没有。写在原来写几时过期的那一行，卡片不长高。 */
+function Again({
+	unsure,
+	retry,
+	busy,
+	send,
+}: {
+	unsure: boolean;
+	/** 原样再送一次 */
+	retry: HeldMine | undefined;
+	busy: boolean;
+	send: AskAnswerSend;
+}): ReactNode {
+	const { t } = useTranslation();
+	return (
+		<p
+			data-ask-again={unsure ? "unsure" : "failed"}
+			className={`-mt-1 m-0 flex items-center gap-1.5 text-xs ${unsure ? "text-warn-ink" : "text-err"}`}
+		>
+			<Icon name="alert" size={12} aria-hidden className="shrink-0" />
+			<span role="status">
+				{t(unsure ? "attention.held.maybe" : "attention.held.failed")}
+			</span>
+			{retry && (
+				<button
+					type="button"
+					disabled={busy}
+					onClick={() => send(retry.reply, retry.said, retry.said)}
+					className="tap relative ml-1 rounded-xs font-medium text-accent-ink underline-offset-2 before:absolute before:-inset-x-3 before:-inset-y-3.5 hover:underline disabled:opacity-50"
+				>
+					{t("attention.held.retry")}
+				</button>
+			)}
+		</p>
 	);
 }
 
@@ -596,23 +825,5 @@ function Glance({ view }: { view: AskView }): ReactNode {
 				{text}
 			</p>
 		</div>
-	);
-}
-
-/** 首页上能就地答的：只有一题、点选项就答，题目和选项都不长。其余点开再答。 */
-const HOME_CHARS = 120;
-export function fitsHome(view: AskView): boolean {
-	const { body } = view;
-	if (body.is === "go") return true;
-	if (body.is !== "questions" || body.questions.length !== 1) return false;
-	const q = body.questions[0];
-	return (
-		q !== undefined &&
-		!q.multi &&
-		q.options.length > 0 &&
-		q.options.length <= 4 &&
-		q.question.length <= HOME_CHARS &&
-		q.question.split("\n").length <= 3 &&
-		q.options.every((o) => !o.preview && o.label.length <= 40)
 	);
 }

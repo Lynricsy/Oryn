@@ -1,7 +1,7 @@
 /** 一件等主人的事变成的那张卡：点几次、什么后果、露出什么。 */
 import { describe, expect, it } from "vitest";
 import i18n from "../i18n";
-import { type AskView, askLine, askViewOf } from "./ask-view";
+import { type AskView, askLine, askViewOf, fitsHome } from "./ask-view";
 import type { WaitingEntry } from "./inbox";
 
 const NOW = 1_800_000_000_000;
@@ -201,4 +201,69 @@ it.each([
 	expect(v.footnotes?.[1]?.text).toContain("还剩 400 条");
 	// 过期后没有批准按钮
 	expect(v.body.is === "act" && v.body.approve !== undefined).toBe(!expired);
+});
+
+describe("agent 用表单提的单选题", () => {
+	const ask = (
+		quickAnswer: object | undefined,
+		request: object = {},
+	): AskView =>
+		askViewOf(
+			{
+				key: "thread:T",
+				threadId: "T",
+				since: 0,
+				input: {
+					id: "n1",
+					kind: "input",
+					threadId: "T",
+					request: {
+						type: "extension_ui_request",
+						id: "r1",
+						method: "form",
+						html: "<form></form>",
+						...request,
+					},
+					quickAnswer,
+				},
+			} as never,
+			i18n.t,
+			0,
+		);
+	const quick = (question: string, labels = ["今晚发", "等周一"]) => ({
+		ask: true,
+		question,
+		options: labels.map((label, i) => ({ i, label })),
+	});
+
+	it("短的点一下就答，手机首页也就地答；不回答按原来的请求退回去", () => {
+		const view = ask(quick("今晚发还是等周一？"));
+		expect(fitsHome(view)).toBe(true);
+		const { body } = view;
+		if (body.is !== "questions") throw new Error(body.is);
+		expect(body.reply([{ selected: ["等周一"], text: "" }])).toEqual({
+			via: "option",
+			id: "n1",
+			option: 1,
+		});
+		expect(body.reply([{ selected: [], text: "周日" }])).toEqual({
+			via: "written",
+			id: "n1",
+			text: "周日",
+		});
+		expect(body.dismiss).toMatchObject({
+			via: "ui",
+			response: { id: "r1", cancelled: true },
+		});
+	});
+
+	it("服务端没给选项的（带图、多题）、题目或选项长的，仍是表单", () => {
+		expect(ask(undefined).body.is).toBe("form");
+		expect(ask(quick("长".repeat(200))).body.is).toBe("form");
+		expect(ask(quick("选哪个？", ["长".repeat(60)])).body.is).toBe("form");
+	});
+
+	it("不是 agent 提的表单（扩展自己弹的）不变成一点就答", () => {
+		expect(ask({ ...quick("继续？"), ask: undefined }).body.is).toBe("form");
+	});
 });

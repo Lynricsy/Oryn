@@ -76,6 +76,9 @@ export function activityOf(t: Thread): number {
 	return t.lastMessageAt ?? t.updatedAt;
 }
 
+/** 超过这么久没动静就算「未活动」（72 小时）：侧栏收起，项目主页不再把旧错误顶在上面。 */
+export const INACTIVE_MS = 72 * 3600_000;
+
 /**
  * 侧栏排序键：最后一次收到提示（用户消息）的时刻，不早于创建时刻。agent 的回复与工具调用只推进
  * `lastMessageAt`，不推进它：线程与项目分组只在新建或收到提示时换位，不会在 agent 干活时反复重排。

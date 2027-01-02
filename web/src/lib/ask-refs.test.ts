@@ -4,6 +4,7 @@ import {
 	askHref,
 	askPlainText,
 	askTokens,
+	optionName,
 	optionParts,
 	soleRef,
 } from "./ask-refs";
@@ -79,6 +80,14 @@ describe("提问文字里的引用", () => {
 		expect(
 			optionParts([{ kind: "image", src: "a.png", alt: "顶栏" }]).text,
 		).toEqual([{ kind: "text", text: "顶栏" }]);
+	});
+
+	it.each([
+		["收成一行 ![一行](~/library/a.png)", "收成一行"],
+		["![顶栏](a.png)", "顶栏"],
+		["看 [说明](https://a.b/c)，见 $$IMG2$$", "看 说明，见 IMG2"],
+	])("写进「你选了」的名字不带图的地址：%s", (label, name) => {
+		expect(optionName(label)).toBe(name);
 	});
 
 	it("选项说明里的图片也排出来，标题用选项的名字", () => {

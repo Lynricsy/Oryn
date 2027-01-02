@@ -9,6 +9,13 @@ import {
 import { createPickLimiter, MAX_PICKS_PER_SECOND } from "./select";
 import { install } from "./start";
 
+// 运行时的时钟在载入时就缓存了：要拨钟只能从模块上换
+const clock = vi.hoisted(() => ({ at: null as number | null }));
+vi.mock("./dom", async (load) => {
+	const dom = await load<typeof import("./dom")>();
+	return { ...dom, now: () => clock.at ?? dom.now() };
+});
+
 const CHANNEL = "0123456789abcdef";
 const MARK = "ab12cd34";
 const CONFIG = { v: 1, mark: MARK, path: "index.html", runtime: true };
@@ -95,6 +102,7 @@ const selects = (posted: Mock) =>
 		.filter((m): m is SelectMessage => m.kind === "select");
 
 afterEach(() => {
+	clock.at = null;
 	vi.restoreAllMocks();
 	for (const w of windows.splice(0)) w.close();
 });
@@ -267,6 +275,185 @@ describe("选择与评论模式", () => {
 			new page.MouseEvent("mousedown", { bubbles: true, cancelable: true }),
 		);
 		expect(seen).not.toHaveBeenCalled();
+	});
+
+	describe("手指点一下，页面没补 `click`（WebKit 触屏点普通文字就这样）", () => {
+		function finger() {
+			const s = setup();
+			s.deliver({ kind: "select-mode", mode: "select", accent: "" });
+			s.posted.mockClear();
+			clock.at = 1000;
+			const fire = (type: string, id: string, init: PointerEventInit = {}) =>
+				s.el(id).dispatchEvent(
+					new s.page.PointerEvent(type, {
+						bubbles: true,
+						cancelable: true,
+						pointerType: "touch",
+						isPrimary: true,
+						clientX: 10,
+						clientY: 20,
+						...init,
+					}),
+				);
+			const settle = () => {
+				s.flushFrame();
+				s.flushFrame();
+			};
+			return { ...s, fire, settle };
+		}
+
+		it("原地按下又抬起：算点中一次，带上点的位置", () => {
+			const { posted, fire, settle } = finger();
+			fire("pointerdown", "title");
+			fire("pointerup", "title", { clientX: 13 });
+			expect(selects(posted)).toHaveLength(0);
+			settle();
+			expect(selects(posted)).toMatchObject([
+				{ selection: { src: 120 }, at: { x: 13, y: 20 } },
+			]);
+		});
+
+		it("补了 `click` 的只算一次，晚来的也一样；之后再点照常", () => {
+			const { posted, click, el, fire, settle } = finger();
+			fire("pointerdown", "title");
+			fire("pointerup", "title");
+			click(el("title"));
+			settle();
+			expect(selects(posted)).toHaveLength(1);
+
+			fire("pointerdown", "bold");
+			fire("pointerup", "bold");
+			settle();
+			clock.at = 1300;
+			expect(click(el("bold"))).toBe(true);
+			expect(selects(posted)).toHaveLength(2);
+			click(el("bold"));
+			expect(selects(posted)).toHaveLength(3);
+		});
+
+		it.each([
+			["滑开了", [["pointermove", { clientY: 60 }]]],
+			[
+				"滑开又滑回来",
+				[
+					["pointermove", { clientY: 60 }],
+					["pointermove", {}],
+				],
+			],
+			["被系统接去滚动", [["pointercancel", {}]]],
+			["页面在滚", [["scroll", {}]]],
+			["落下第二根手指", [["pointerdown", { isPrimary: false, clientX: 90 }]]],
+		] as [string, [string, PointerEventInit][]][])("%s：不算", (_, between) => {
+			const { posted, fire, settle } = finger();
+			fire("pointerdown", "title");
+			for (const [type, init] of between) fire(type, "title", init);
+			fire("pointerup", "title");
+			settle();
+			expect(selects(posted)).toHaveLength(0);
+		});
+
+		it("长按、按停惯性滚动、鼠标：都不补算", () => {
+			const { posted, click, el, fire, settle } = finger();
+			fire("pointerdown", "title");
+			clock.at = 1600;
+			fire("pointerup", "title");
+			// Chromium 长按松手后也给 `click`：不选中，页面也收不到
+			expect(click(el("title"))).toBe(true);
+			settle();
+
+			fire("scroll", "title");
+			clock.at = 1650;
+			fire("pointerdown", "title");
+			fire("pointerup", "title");
+			settle();
+
+			clock.at = 3000;
+			fire("pointerdown", "title", { pointerType: "mouse" });
+			fire("pointerup", "title", { pointerType: "mouse" });
+			settle();
+			expect(selects(posted)).toHaveLength(0);
+		});
+
+		it("移了一点、浏览器仍给了 `click`：照旧算一次", () => {
+			const { posted, click, el, fire, settle } = finger();
+			fire("pointerdown", "title");
+			fire("pointermove", "title", { clientX: 22 });
+			fire("pointerup", "title", { clientX: 22 });
+			click(el("title"), 22, 20);
+			settle();
+			expect(selects(posted)).toMatchObject([{ selection: { src: 120 } }]);
+		});
+
+		it("只有包着它的容器在滚才不补算，旁边的自己滚着不碍事", () => {
+			const { page, posted, el, fire, settle } = finger();
+			const box = page.document.createElement("div");
+			const beside = page.document.createElement("div");
+			el("title").before(box, beside);
+			box.append(el("title"));
+			const scroll = (at: Node) => at.dispatchEvent(new page.Event("scroll"));
+			const tap = (during: Node) => {
+				posted.mockClear();
+				scroll(during);
+				fire("pointerdown", "title");
+				scroll(during);
+				fire("pointerup", "title");
+				settle();
+				clock.at = (clock.at ?? 0) + 1000;
+				return selects(posted).length;
+			};
+			expect(tap(beside)).toBe(1);
+			expect(tap(box)).toBe(0);
+			expect(tap(page.document)).toBe(0);
+			expect(tap(beside)).toBe(1);
+		});
+
+		it("还没松手页面就被换掉：原地按着的算，滑开、按久了的不算；鼠标照旧", () => {
+			const { page, posted, fire } = finger();
+			const leave = () => {
+				page.dispatchEvent(new page.Event("beforeunload"));
+				fire("pointercancel", "title");
+				const n = selects(posted).length;
+				posted.mockClear();
+				return n;
+			};
+			fire("pointerdown", "title");
+			expect(leave()).toBe(1);
+			fire("pointerdown", "title");
+			fire("pointermove", "title", { clientY: 60 });
+			expect(leave()).toBe(0);
+			fire("pointerdown", "title");
+			clock.at = 1600;
+			expect(leave()).toBe(0);
+			fire("pointerdown", "title", { pointerType: "mouse" });
+			fire("pointermove", "title", { pointerType: "mouse", clientY: 60 });
+			clock.at = 2600;
+			expect(leave()).toBe(1);
+		});
+
+		it("同一处紧接着再点一下：两下都算", () => {
+			const { posted, click, el, fire, settle } = finger();
+			fire("pointerdown", "title");
+			fire("pointerup", "title");
+			settle();
+			clock.at = 1200;
+			fire("pointerdown", "title");
+			fire("pointerup", "title");
+			click(el("title"));
+			settle();
+			expect(selects(posted)).toHaveLength(2);
+		});
+
+		it("模式关着时不算；等的时候关掉也不算", () => {
+			const { posted, deliver, fire, settle } = finger();
+			fire("pointerdown", "title");
+			fire("pointerup", "title");
+			deliver({ kind: "select-mode", mode: null, accent: "" });
+			settle();
+			fire("pointerdown", "title");
+			fire("pointerup", "title");
+			settle();
+			expect(selects(posted)).toHaveLength(0);
+		});
 	});
 
 	it("runtime 为假的帧忽略选择类消息", () => {

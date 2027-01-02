@@ -94,6 +94,50 @@ describe("通知 store", () => {
 		expect(FakeNotification.created).toHaveLength(0);
 	});
 
+	it("同一条再来：原位换上选项和原文，不弹、不加未读、不改次序，已读的还是已读", () => {
+		const bare = note({ kind: "input" });
+		const later = note();
+		s().onNotification(bare);
+		s().onNotification(later);
+		notificationsStore.setState({
+			items: s().items.map((n) => (n.id === bare.id ? { ...n, readAt: 7 } : n)),
+			unread: 1,
+			toasts: [],
+		});
+		const quickAnswer = { question: "发不发？", options: [], ask: true };
+		const request = { type: "extension_ui_request", id: "r" };
+		for (const seen of ["visible", "hidden"] as const) {
+			visibility = seen;
+			s().onNotification({ ...bare, quickAnswer, request });
+		}
+		expect(s().items).toEqual([
+			later,
+			{ ...bare, quickAnswer, request, readAt: 7 },
+		]);
+		expect(s().unread).toBe(1);
+		expect(s().toasts).toEqual([]);
+		expect(FakeNotification.created).toHaveLength(0);
+	});
+
+	it("同一条再来：已经答完、撤掉的不会又出现；这台刚答过的仍记着答过", () => {
+		const done = note({ kind: "input" });
+		const mine = note({ kind: "input" });
+		s().onNotification(done);
+		s().onNotification(mine);
+		s().onResolved([done.id], 5);
+		s().onResolved([mine.id], { localAnswerFor: 9 });
+		const quickAnswer = { question: "发不发？", options: [], ask: true };
+		s().onNotification({ ...done, quickAnswer });
+		s().onNotification({ ...mine, quickAnswer });
+		expect(s().items.find((n) => n.id === done.id)).toMatchObject({
+			resolvedAt: 5,
+			quickAnswer: undefined,
+		});
+		expect(s().items.find((n) => n.id === mine.id)).toMatchObject({
+			localAnswerFor: 9,
+		});
+	});
+
 	it("到达时已读（静音线程的待答请求）：只进列表，前台不弹 toast、后台不弹系统通知", () => {
 		const a = note({ kind: "input", readAt: 1 });
 		s().onNotification(a);
@@ -391,6 +435,33 @@ describe("通知 store", () => {
 		resolvers[1]?.(Response.json(answers[1]));
 		await pending;
 		expect(s().unread).toBe(0);
+	});
+
+	it("load 期间同一条补上了原文：不被更早的应答盖回去，再取一次", async () => {
+		const bare = note({ kind: "input" });
+		const request = { type: "extension_ui_request", id: "r" };
+		s().onNotification(bare);
+		const resolvers: ((r: Response) => void)[] = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				() =>
+					new Promise<Response>((r) => {
+						resolvers.push(r);
+					}),
+			),
+		);
+		const pending = s().load();
+		await until(() => resolvers.length === 1);
+		s().onNotification({ ...bare, request });
+		resolvers[0]?.(Response.json({ notifications: [bare], unread: 1 }));
+		await until(() => resolvers.length === 2);
+		expect(s().items[0]?.request).toEqual(request);
+		resolvers[1]?.(
+			Response.json({ notifications: [{ ...bare, request }], unread: 1 }),
+		);
+		await pending;
+		expect(s().items[0]?.request).toEqual(request);
 	});
 
 	it("load：取最近 50 条与未读数", async () => {

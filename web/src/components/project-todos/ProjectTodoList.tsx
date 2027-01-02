@@ -9,6 +9,7 @@
  */
 
 import {
+	type CSSProperties,
 	type KeyboardEvent,
 	type ReactNode,
 	useEffect,
@@ -49,6 +50,7 @@ import {
 	ThreadStateIcon,
 } from "../ui/primitives";
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
+import { type DropSlot, dropSlot } from "./drop-slot";
 import { TodoSpaceEditsDialog } from "./TodoSpaceEdits";
 import { todoPrompt, useTodoDispatch } from "./use-todo-dispatch";
 
@@ -89,6 +91,8 @@ export function ProjectTodoList({
 	const clearDone = useClearDoneProjectTodos(projectId);
 	const dispatch = useTodoDispatch(projectId);
 	const [dragging, setDragging] = useState<string | null>(null);
+	const [drop, setDrop] = useState<DropSlot | null>(null);
+	const list = useRef<HTMLUListElement>(null);
 	const [showDone, setShowDone] = useState(false);
 	const inset = variant === "panel" ? PAD.panel : "";
 	if (!query.data)
@@ -124,6 +128,24 @@ export function ProjectTodoList({
 		next.splice(to, 0, id);
 		reorder.mutate(next);
 	};
+	/** 插到第 `slot` 个前面（按还没拿走它时数）。 */
+	const moveToSlot = (id: string, slot: number) =>
+		move(id, slot > openIds.indexOf(id) ? slot - 1 : slot);
+	/** 指针处的落点；放下后顺序不变的不算。 */
+	const slotAt = (e: { clientX: number; clientY: number }) => {
+		const at = dropSlot(
+			[...(list.current?.children ?? [])].map((r) => r.getBoundingClientRect()),
+			e.clientX,
+			e.clientY,
+		);
+		const from = dragging ? openIds.indexOf(dragging) : -1;
+		return at && at.slot !== from && at.slot !== from + 1 ? at : null;
+	};
+	const endDrag = () => {
+		setDragging(null);
+		setDrop(null);
+	};
+	const columns = variant === "card" && open.length > 1;
 	const pad = PAD[variant];
 	return (
 		<div data-testid="project-todo-list" className="flex flex-col">
@@ -136,7 +158,34 @@ export function ProjectTodoList({
 				<EmptyLine>{t("projectTodos.empty")}</EmptyLine>
 			)}
 			{open.length > 0 && (
-				<ul className={`flex flex-col gap-px ${BLEED[variant]}`}>
+				<ul
+					ref={list}
+					className={`${columns ? "grid grid-cols-1 items-start gap-x-8 gap-y-px @3xl:grid-flow-col @3xl:grid-cols-2 @3xl:grid-rows-[repeat(var(--rows),auto)]" : "flex flex-col gap-px"} ${BLEED[variant]}`}
+					style={
+						columns
+							? ({ "--rows": Math.ceil(open.length / 2) } as CSSProperties)
+							: undefined
+					}
+					onDragOver={(e) => {
+						if (!dragging) return;
+						e.preventDefault();
+						const next = slotAt(e);
+						setDrop((was) =>
+							was?.slot === next?.slot && was?.row === next?.row ? was : next,
+						);
+					}}
+					onDragLeave={(e) => {
+						if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+							setDrop(null);
+					}}
+					onDrop={(e) => {
+						if (!dragging) return;
+						e.preventDefault();
+						const at = slotAt(e);
+						if (at) moveToSlot(dragging, at.slot);
+						endDrag();
+					}}
+				>
 					{open.map((todo, i) => (
 						<OpenRow
 							key={todo.id}
@@ -146,15 +195,9 @@ export function ProjectTodoList({
 							pad={pad}
 							readOnly={readOnly}
 							dragging={dragging === todo.id}
-							drag={{
-								onStart: () => setDragging(todo.id),
-								onEnd: () => setDragging(null),
-								canDrop: dragging !== null,
-								onDrop: () => {
-									if (dragging) move(dragging, i);
-									setDragging(null);
-								},
-							}}
+							onDragStart={() => setDragging(todo.id)}
+							onDragEnd={endDrag}
+							line={drop?.row === i ? drop.edge : undefined}
 							actions={
 								<IconButton
 									icon="sparkle"
@@ -327,14 +370,6 @@ export function ProjectTodoList({
 const HOVER_ONLY =
 	"transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100";
 
-interface DragHandlers {
-	onStart(): void;
-	onEnd(): void;
-	/** 有行正在被拖动 */
-	canDrop: boolean;
-	onDrop(): void;
-}
-
 function OpenRow({
 	projectId,
 	todo,
@@ -342,7 +377,9 @@ function OpenRow({
 	pad,
 	readOnly,
 	dragging,
-	drag,
+	onDragStart,
+	onDragEnd,
+	line,
 	leadMenu,
 	menu,
 	onDone,
@@ -355,7 +392,10 @@ function OpenRow({
 	pad: string;
 	readOnly: boolean;
 	dragging: boolean;
-	drag: DragHandlers;
+	onDragStart: () => void;
+	onDragEnd: () => void;
+	/** 松手会插在这一行的上面或下面 */
+	line?: DropSlot["edge"];
 	/** 菜单里「编辑」之前的各项（派发） */
 	leadMenu: MenuItem[];
 	/** 菜单里「编辑」之后的各项（「编辑」由行自己处理） */
@@ -401,19 +441,19 @@ function OpenRow({
 			onDragStart={(e) => {
 				e.dataTransfer?.setData("text/plain", todo.id);
 				if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-				drag.onStart();
+				onDragStart();
 			}}
-			onDragEnd={drag.onEnd}
-			onDragOver={(e) => {
-				if (drag.canDrop) e.preventDefault();
-			}}
-			onDrop={(e) => {
-				if (!drag.canDrop) return;
-				e.preventDefault();
-				drag.onDrop();
-			}}
+			onDragEnd={onDragEnd}
 			className={`group relative flex items-start gap-2.5 rounded-md py-1.5 text-sm transition-colors duration-150 hover:bg-hover ${pad} ${dragging ? "opacity-50" : ""}`}
 		>
+			{line && (
+				<span
+					aria-hidden
+					data-testid="todo-drop-line"
+					data-edge={line}
+					className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-[var(--ring)] ${line === "before" ? "-top-[1.5px]" : "-bottom-[1.5px]"}`}
+				/>
+			)}
 			<Checkbox
 				className="mt-[3px]"
 				checked={false}

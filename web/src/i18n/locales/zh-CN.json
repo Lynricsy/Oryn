@@ -686,7 +686,26 @@
 			"notDone": "没办成，再试一次"
 		},
 		"tab": "有等你的",
-		"many": "999+ 件等你"
+		"many": "999+ 件等你",
+		"held": {
+			"undo": "撤回",
+			"can": "，3 秒内可以撤回",
+			"late": "已经送出去了，撤不回来了",
+			"unknown": "没连上，不知道撤回没有",
+			"wrote": "你写了：{{text}}",
+			"sep": "、",
+			"sending": "正在送",
+			"failed": "没送成",
+			"retry": "再送一次",
+			"maybe": "上次的可能已经送到",
+			"unsure": "不确定送到没有",
+			"again": "再答一次",
+			"stopped": "停下了，没有送出",
+			"expired": "过期了，没有送出",
+			"withdrawn": "它不问了，没有送出",
+			"dismiss": "知道了",
+			"prev": "上一件"
+		}
 	},
 	"botBranch": {
 		"backToMain": "回到 {{name}} 的主线"
@@ -10620,8 +10639,6 @@
 			"authHint": "需要能读取仓库的凭据：连接 GitHub 账号，或在密钥里设置 git/{{host}}/token。"
 		},
 		"commits": {
-			"title": "提交到 {{branch}}",
-			"viewAll": "查看全部",
 			"none": "还没有提交",
 			"loadMore": "加载更早的提交",
 			"clearPath": "看全部提交",
@@ -11195,7 +11212,6 @@
 		"mountNameRule": "挂载名须以小写字母或数字开头，只含小写字母、数字与 . _ -，最长 40 个字符。",
 		"mountedAs": "挂载名",
 		"autoMount": "新线程缺省挂载",
-		"autoMountBadge": "缺省挂载",
 		"note": "说明",
 		"noteFor": "「{{name}}」的说明",
 		"notePlaceholder": "给 agent 的一句话说明",
@@ -11233,24 +11249,44 @@
 	},
 	"projectHome": {
 		"noThreads": "还没有线程",
+		"allArchived": "线程都归档了",
 		"shipped": "已交付",
 		"crossProject": "跨项目",
-		"status": "项目状态",
-		"recentThreads": "最近线程",
-		"viewAll": "查看全部",
-		"chip": {
-			"awaiting_one": "{{count}} 个等你回复",
-			"awaiting_other": "{{count}} 个等你回复",
-			"working_one": "{{count}} 个工作中",
-			"working_other": "{{count}} 个工作中",
-			"prs_one": "{{count}} 个打开的 PR",
-			"prs_other": "{{count}} 个打开的 PR",
-			"ciFailing_one": "{{count}} 个 CI 失败",
-			"ciFailing_other": "{{count}} 个 CI 失败",
-			"setupFailed": "上次环境配置失败",
-			"usage_one": "近 7 天 {{cost}} · {{count}} 个回合",
-			"usage_other": "近 7 天 {{cost}} · {{count}} 个回合"
-		}
+		"viewAll": "全部",
+		"recent": "最近",
+		"count": {
+			"wait_one": "{{count}} 个等你",
+			"wait_other": "{{count}} 个等你",
+			"err_one": "{{count}} 个出错",
+			"err_other": "{{count}} 个出错",
+			"run_one": "{{count}} 个在跑",
+			"run_other": "{{count}} 个在跑",
+			"sep": "，"
+		},
+		"tag": {
+			"wait": "等你",
+			"err": "出错"
+		},
+		"more_one": "还有 {{count}} 个",
+		"more_other": "还有 {{count}} 个",
+		"moreRunning_one": "还有 {{count}} 个在跑",
+		"moreRunning_other": "还有 {{count}} 个在跑",
+		"scheduled": "定时",
+		"scheduledMore_one": "定时，另有 {{count}} 次",
+		"scheduledMore_other": "定时，另有 {{count}} 次",
+		"scheduledHint_one": "同一个定时还有 {{count}} 次没列在这里，在「全部」里",
+		"scheduledHint_other": "同一个定时还有 {{count}} 次没列在这里，在「全部」里",
+		"waited": "已等 {{d}}",
+		"openCode": "看代码",
+		"week": "近 7 天",
+		"turns_one": "{{count}} 个回合",
+		"turns_other": "{{count}} 个回合",
+		"today": "今天",
+		"pulls_one": "{{count}} 个 PR 开着",
+		"pulls_other": "{{count}} 个 PR 开着",
+		"setupFailed": "上次环境配置失败",
+		"autoMount": "新线程自动挂上",
+		"linkedBy": "关联了这个项目"
 	},
 	"fieldConflict": {
 		"title": "「{{label}}」在别处也改过了，选一份再保存",

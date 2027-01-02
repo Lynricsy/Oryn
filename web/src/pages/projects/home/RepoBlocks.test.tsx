@@ -1,5 +1,5 @@
 /**
- * 项目主页的仓库区块（M24 阶段 ②）：对 mock 后端渲染整页。Oryn 镜像就绪 → 「提交到 main」5 行、根目录条目、
+ * 项目主页的仓库区块（M24 阶段 ②）：对 mock 后端渲染整页。Oryn 镜像就绪 → 根目录条目、
  * README 的相对链接与图片；oryn-core 克隆失败 → 只有一条说明；控制面没有 git → 只有一条说明；刷新钮发同步请求。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -60,13 +60,8 @@ function mount(id: string) {
 }
 
 describe("项目主页的仓库区块", () => {
-	it("镜像就绪：提交到 main 5 行、根目录条目、最新提交条与同步状态", async () => {
+	it("镜像就绪：根目录条目、最新提交条与同步状态", async () => {
 		mount(ORYN);
-		const commits = await screen.findByTestId("repo-commits-card");
-		expect(within(commits).getByText("提交到 main")).toBeInTheDocument();
-		expect(
-			await within(commits).findAllByTestId("repo-commit-row"),
-		).toHaveLength(5);
 		const entries = await screen.findAllByTestId("repo-entry");
 		expect(entries.map((e) => e.dataset.path)).toEqual(
 			expect.arrayContaining(["docs", "src", "README.md", ".gitignore"]),
@@ -105,13 +100,12 @@ describe("项目主页的仓库区块", () => {
 		expect(card).toHaveTextContent("git/github.com/token");
 		expect(screen.queryByTestId("repo-sync-status")).toBeNull();
 		expect(screen.getAllByRole("button", { name: "立即同步" })).toHaveLength(1);
-		expect(screen.queryByText(/^提交到/)).toBeNull();
 		expect(screen.queryByTestId("project-files")).toBeNull();
-		// 「最近线程」照常
+		// 线程照常
 		expect(screen.getByTestId("project-recent")).toBeInTheDocument();
 	});
 
-	it("控制面没有 git：只有一条说明，没有提交与同步按钮", async () => {
+	it("控制面没有 git：只有一条说明，没有同步按钮", async () => {
 		statusOverride = {
 			kind: "mirror",
 			state: "absent",
@@ -124,7 +118,6 @@ describe("项目主页的仓库区块", () => {
 		const card = await screen.findByTestId("repo-unavailable");
 		expect(card).toHaveTextContent("控制面未安装 git");
 		expect(screen.getAllByTestId("repo-unavailable")).toHaveLength(1);
-		expect(screen.queryByText(/^提交到/)).toBeNull();
 		expect(screen.queryByRole("button", { name: "立即同步" })).toBeNull();
 	});
 
