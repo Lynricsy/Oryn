@@ -441,6 +441,9 @@ function listChannels(): Response {
 	return json({ channels: state.channels });
 }
 
+export const notificationOf = (id: string) =>
+	state.notifications.find((n) => n.id === id);
+
 /** 通知按钮作答成功后由 MockServer 推进线程状态（等你处理 → 工作中）并广播 `notifications.resolved`（同服务端）。 */
 export interface NotifyHooks {
 	answered(threadId: string, notificationId: string, at: number): void;
@@ -462,16 +465,19 @@ export async function handleNotifyFetch(
 	}
 	const answer = p.match(/^\/api\/v1\/notifications\/([^/]+)\/answer$/);
 	if (answer && m === "POST") {
-		const { option } = await bodyOf(req);
+		const { option, text } = await bodyOf(req);
 		const n = state.notifications.find((x) => x.id === answer[1]);
 		if (!n) return error(404, "not_found", "notification not found");
 		if (n.resolvedAt)
 			return error(409, "input_resolved", "request already answered elsewhere");
 		if (!n.quickAnswer || !n.threadId)
 			return error(422, "not_answerable", "not answerable with one tap");
-		if (typeof option !== "number")
+		if (typeof option !== "number" && typeof text !== "string")
 			return error(400, "invalid_request", "缺少 option");
-		if (!n.quickAnswer.options.some((o) => o.i === option))
+		if (
+			typeof text !== "string" &&
+			!n.quickAnswer.options.some((o) => o.i === option)
+		)
 			return error(400, "invalid_option", "option out of range");
 		n.resolvedAt = Date.now();
 		n.quickAnswer = undefined;

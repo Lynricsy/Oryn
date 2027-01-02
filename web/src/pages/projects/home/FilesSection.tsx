@@ -1,5 +1,5 @@
 /**
- * 项目主页的「文件」区块（M24 阶段 ②，仿 GitHub 仓库首页）：上方工具条是基线分支胶囊（进文件页）与分支 / 标签入口；
+ * 项目主页的「文件」区块（M24 阶段 ②，仿 GitHub 仓库首页）：上方是分支 / 标签入口（进文件页的在页面顶上）；
  * 下面的文件表以基线分支的最新提交为表头（作者与 Co-authored-by 共同作者的圆形头像叠放和名字、subject、短 sha、
  * 多久前，右侧「N 次提交」进提交子页），再是根目录条目。
  */
@@ -29,28 +29,17 @@ export function FilesSection({
 	const { t } = useTranslation();
 	const now = useNow();
 	const tree = useRepoTree(projectId, refName, "");
-	// 与「提交到 <基线>」同一个查询（同 key），不多发请求
 	const commits = useRepoCommits(projectId, { ref: refName });
 	const list = commits.data?.pages[0]?.commits ?? [];
 	const head = list.find((c) => c.sha === tree.data?.commit) ?? list[0];
 	return (
 		<div data-testid="project-files" className="flex flex-col gap-2">
-			<div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-				<Link
-					to={`/projects/${projectId}/files`}
-					title={t("projectRepo.nav.files")}
-					className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-border bg-panel px-3 shadow-xs transition-colors duration-150 hover:bg-hover"
-				>
-					<Icon name="branch" size={14} aria-hidden className="text-faint" />
-					<span className="min-w-0 truncate font-medium font-mono text-xs">
-						{refName}
-					</span>
-				</Link>
+			<div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-1">
 				{NAV.map(([sub, icon]) => (
 					<Link
 						key={sub}
 						to={`/projects/${projectId}/${sub}`}
-						className="inline-flex items-center gap-1 text-muted text-sm hover:text-accent-ink"
+						className="tap inline-flex h-8 items-center gap-1.5 text-muted text-sm transition-colors duration-150 hover:text-fg"
 					>
 						<Icon name={icon} size={14} aria-hidden />
 						{t(`projectRepo.nav.${sub}`)}

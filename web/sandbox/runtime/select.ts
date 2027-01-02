@@ -24,6 +24,22 @@ import { createOverlay, type OverlayPin, type OverlayScene } from "./overlay";
 /** 每秒最多处理的选取（点击与 `select-pick`）次数；超出的选取被吞掉、不回报。 */
 export const MAX_PICKS_PER_SECOND = 20;
 
+/** 手指点一下：最多移多远（CSS 像素）、按多久；按得更久的是长按选字。 */
+const TAP_SLOP = 10;
+const TAP_MS = 500;
+/** 滚动停下不到这么久就按下去，是让惯性滚动停住。 */
+const SCROLL_REST_MS = 100;
+/** 手指抬起、已有结论之后，这么久之内在同一处来的 `click` 是同一下。 */
+const LATE_CLICK_MS = 700;
+
+/** 一次按下或点按。 */
+interface Press {
+	target: EventTarget | null;
+	x: number;
+	y: number;
+	at: number;
+}
+
 /** 源码标记属性：`data-oryn-src="<mark>:<字节偏移>"`，由服务端在本次响应里给每个起始标签加上。 */
 export const SOURCE_ATTR = "data-oryn-src";
 
@@ -148,7 +164,16 @@ export function installSelection(
 	// 这次加载以来用户点选过：父页面之后才到的「恢复选中」不再生效
 	let picked = false;
 	// 正按着、还没松手的地方
-	let press: { target: EventTarget | null; x: number; y: number } | null = null;
+	let press: Press | null = null;
+	// 这次是手指按下的，以及还可能是点一下：没滑开、没滚动、没有第二根手指
+	let finger = false;
+	let still = false;
+	// 手指点过一下，在等它的 `click`
+	let tap: Press | null = null;
+	// 手指的这一下已有结论：没等到 `click` 就补算过，或者是长按，不算
+	let settled: Press | null = null;
+	// 最近在滚的容器（整页是 `document`），同时在滚的有几个就记几个
+	const scrolls: { box: EventTarget | null; at: number }[] = [];
 	// 画出来之前，用户看着的还是上一个页面
 	let painted = false;
 	dom.frame(() =>
@@ -420,28 +445,111 @@ export function installSelection(
 		redraw();
 	};
 
-	const endPress = () => {
-		press = null;
+	const pressOf = (e: MouseEvent): Press => ({
+		target: dom.target(e),
+		x: dom.clientX(e),
+		y: dom.clientY(e),
+		at: now(),
+	});
+	const near = (a: Press, b: Press) =>
+		Math.abs(a.x - b.x) <= TAP_SLOP && Math.abs(a.y - b.y) <= TAP_SLOP;
+	/** `target` 是不是 `box` 或在它里面。 */
+	const holds = (box: EventTarget | null, target: EventTarget | null) => {
+		for (let n = target as Node | null; n; n = dom.parentNode(n))
+			if (n === box) return true;
+		return false;
+	};
+	const byFinger = (e: Event) => {
+		const type = dom.pointerType(e as PointerEvent);
+		return type === "touch" || type === "pen";
 	};
 	win.addEventListener(
 		"pointerdown",
 		(event: Event) => {
 			if (mode === null) return;
-			const e = event as MouseEvent;
-			press = {
-				target: dom.target(e),
-				x: dom.clientX(e),
-				y: dom.clientY(e),
-			};
+			if (byFinger(event) && !dom.isPrimary(event as PointerEvent)) {
+				still = false;
+				return;
+			}
+			settled = null;
+			press = pressOf(event as MouseEvent);
+			finger = byFinger(event);
+			still = finger;
+			for (let i = 0; i < scrolls.length; i++) {
+				const s = scrolls[i];
+				if (
+					s &&
+					press.at - s.at <= SCROLL_REST_MS &&
+					holds(s.box, press.target)
+				)
+					still = false;
+			}
 		},
 		true,
 	);
-	win.addEventListener("pointercancel", endPress, true);
-	win.addEventListener("pointerup", endPress, true);
+	win.addEventListener(
+		"pointercancel",
+		() => {
+			press = null;
+		},
+		true,
+	);
+	// WebKit 触屏只给本来就能点的元素补 `click`，点普通文字、图片没有：等两帧，没来就补算一次选取。
+	// 来了的照旧走 `click`，不算两次：滑动、滚动只用来决定要不要补算，浏览器给了 `click` 就是它认定的点击。
+	// 只有长按例外：Chromium 松手后也给 `click`，不算
+	win.addEventListener(
+		"pointerup",
+		(event: Event) => {
+			const from = press;
+			// 双指里后抬起的那根不管
+			if (byFinger(event) && !dom.isPrimary(event as PointerEvent)) return;
+			press = null;
+			if (mode === null || from === null || !byFinger(event)) return;
+			const up = pressOf(event as MouseEvent);
+			if (up.at - from.at > TAP_MS) settled = up;
+			if (settled || !still || !near(from, up)) return;
+			const mine: Press = { ...up, target: from.target };
+			tap = mine;
+			dom.frame(() =>
+				dom.frame(() => {
+					if (tap !== mine) return;
+					tap = null;
+					if (mode === null) return;
+					settled = { ...mine, at: now() };
+					pick(mine.target, mine.x, mine.y);
+				}),
+			);
+		},
+		true,
+	);
+	win.addEventListener(
+		"scroll",
+		(event: Event) => {
+			const box = dom.target(event);
+			const at = now();
+			if (press && holds(box, press.target)) still = false;
+			// 先找它自己那一条，没有就顶掉一条早停了的
+			let slot = scrolls.length;
+			for (let i = 0; i < scrolls.length; i++) {
+				const s = scrolls[i];
+				if (s?.box === box) {
+					slot = i;
+					break;
+				}
+				if (s && at - s.at > SCROLL_REST_MS) slot = i;
+			}
+			scrolls[slot] = { box, at };
+		},
+		true,
+	);
 	// 按着时页面被换掉：松手归了别的页面，凑不成一次点击，就当点了按下的地方。
 	// 等到 `pagehide` 就晚了：Chromium 那时发出的消息认不出来源，父页面不收
 	win.addEventListener("beforeunload", () => {
-		if (press && mode !== null) pick(press.target, press.x, press.y);
+		const at = press ?? tap;
+		if (!at || mode === null) return;
+		// 手指已经滑开、或按久了还没松：不是点一下
+		if (press && finger && (!still || now() - press.at > TAP_MS)) return;
+		pick(at.target, at.x, at.y);
 	});
 
 	const swallow = (event: Event) => {
@@ -457,6 +565,7 @@ export function installSelection(
 		(event: Event) => {
 			if (mode === null) return;
 			dom.stopImmediatePropagation(event);
+			if (press && !near(press, pressOf(event as MouseEvent))) still = false;
 			setHover(resolve(dom.target(event)));
 		},
 		true,
@@ -477,8 +586,12 @@ export function installSelection(
 			if (mode === null) return;
 			dom.preventDefault(event);
 			dom.stopImmediatePropagation(event);
-			const e = event as MouseEvent;
-			pick(dom.target(e), dom.clientX(e), dom.clientY(e));
+			const at = pressOf(event as MouseEvent);
+			const done = settled;
+			tap = null;
+			settled = null;
+			if (done && at.at - done.at < LATE_CLICK_MS && near(done, at)) return;
+			pick(at.target, at.x, at.y);
 		},
 		true,
 	);

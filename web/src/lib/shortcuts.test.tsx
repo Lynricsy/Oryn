@@ -40,6 +40,8 @@ vi.mock("../realtime/socket", () => ({
 		onProjectRepoChanged: vi.fn(() => () => undefined),
 		onProjectTodosChanged: vi.fn(() => () => undefined),
 		onOwnerQuestionsChanged: vi.fn(() => () => undefined),
+		onHeldAnswer: vi.fn(() => () => undefined),
+		onHeldAnswersStale: vi.fn(() => () => undefined),
 		onCharactersChanged: vi.fn(() => () => undefined),
 		onReconnected: vi.fn(() => () => undefined),
 		onProjectLinksChanged: vi.fn(() => () => undefined),

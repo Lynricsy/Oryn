@@ -686,7 +686,26 @@
 			"notDone": "That didn't go through. Try again"
 		},
 		"tab": "Something is waiting for you",
-		"many": "999+ waiting"
+		"many": "999+ waiting",
+		"held": {
+			"undo": "Undo",
+			"can": ", you can undo for 3 seconds",
+			"late": "Already sent, too late to undo",
+			"unknown": "Couldn't connect. Not sure if it was undone",
+			"wrote": "You wrote: {{text}}",
+			"sep": ", ",
+			"sending": "Sending",
+			"failed": "Not delivered",
+			"retry": "Send again",
+			"maybe": "The last one may have arrived",
+			"unsure": "May not have arrived",
+			"again": "Answer again",
+			"stopped": "Stopped, not sent",
+			"expired": "Expired, not sent",
+			"withdrawn": "Question withdrawn, not sent",
+			"dismiss": "Got it",
+			"prev": "Previous"
+		}
 	},
 	"botBranch": {
 		"backToMain": "Back to {{name}}'s main thread"
@@ -8045,6 +8064,7 @@
 			"designSource": "This element comes from design source files; ask the agent to change it in the conversation",
 			"text": "Text",
 			"textTooLong": "Text can't be longer than {{max}} characters",
+			"sourceMissing": "couldn't read this element's full text",
 			"textUnavailable": "Couldn't read this element's full text; only its style can be changed",
 			"color": "Color",
 			"background": "Background",
@@ -11026,8 +11046,6 @@
 			"authHint": "Oryn needs credentials that can read the repository: connect your GitHub account, or set a git/{{host}}/token secret."
 		},
 		"commits": {
-			"title": "Commits to {{branch}}",
-			"viewAll": "View all",
 			"none": "No commits yet",
 			"loadMore": "Load older commits",
 			"clearPath": "Show all commits",
@@ -11601,7 +11619,6 @@
 		"mountNameRule": "A mount name starts with a lowercase letter or digit, contains only lowercase letters, digits, . _ -, and is at most 40 characters.",
 		"mountedAs": "mount name",
 		"autoMount": "Mount in new threads by default",
-		"autoMountBadge": "Default",
 		"note": "Note",
 		"noteFor": "Note for {{name}}",
 		"notePlaceholder": "A one-line note for the agent",
@@ -11639,24 +11656,44 @@
 	},
 	"projectHome": {
 		"noThreads": "No threads yet",
+		"allArchived": "All threads are archived",
 		"shipped": "Shipped",
 		"crossProject": "Cross-project",
-		"status": "Project status",
-		"recentThreads": "Recent threads",
-		"viewAll": "View all",
-		"chip": {
-			"awaiting_one": "{{count}} waiting for you",
-			"awaiting_other": "{{count}} waiting for you",
-			"working_one": "{{count}} working",
-			"working_other": "{{count}} working",
-			"prs_one": "{{count}} open PR",
-			"prs_other": "{{count}} open PRs",
-			"ciFailing_one": "{{count}} failing CI",
-			"ciFailing_other": "{{count}} failing CI",
-			"setupFailed": "Last setup failed",
-			"usage_one": "Last 7 days {{cost}} · {{count}} turn",
-			"usage_other": "Last 7 days {{cost}} · {{count}} turns"
-		}
+		"viewAll": "All",
+		"recent": "Recent",
+		"count": {
+			"wait_one": "{{count}} waiting for you",
+			"wait_other": "{{count}} waiting for you",
+			"err_one": "{{count}} failed",
+			"err_other": "{{count}} failed",
+			"run_one": "{{count}} running",
+			"run_other": "{{count}} running",
+			"sep": ", "
+		},
+		"tag": {
+			"wait": "Needs you",
+			"err": "Error"
+		},
+		"more_one": "{{count}} more",
+		"more_other": "{{count}} more",
+		"moreRunning_one": "{{count}} more running",
+		"moreRunning_other": "{{count}} more running",
+		"scheduled": "Scheduled",
+		"scheduledMore_one": "Scheduled, {{count}} more",
+		"scheduledMore_other": "Scheduled, {{count}} more",
+		"scheduledHint_one": "{{count}} more run of this schedule is under All",
+		"scheduledHint_other": "{{count}} more runs of this schedule are under All",
+		"waited": "Waited {{d}}",
+		"openCode": "Browse code",
+		"week": "Last 7 days",
+		"turns_one": "{{count}} turn",
+		"turns_other": "{{count}} turns",
+		"today": "Today",
+		"pulls_one": "{{count}} open PR",
+		"pulls_other": "{{count}} open PRs",
+		"setupFailed": "Last setup failed",
+		"autoMount": "Added to new threads",
+		"linkedBy": "Links to this project"
 	},
 	"fieldConflict": {
 		"title": "“{{label}}” was also changed elsewhere. Pick one before saving",
