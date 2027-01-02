@@ -18,11 +18,16 @@ export async function painted(page: Page) {
 	const body = page
 		.frameLocator("[data-testid=artifact-frame]")
 		.locator("body");
+	// 测试用的 WebKit 没有绘制记录，只等下面两帧
 	await expect
 		.poll(() =>
-			body.evaluate(() => performance.getEntriesByType("paint").length),
+			body.evaluate(
+				() =>
+					!PerformanceObserver.supportedEntryTypes.includes("paint") ||
+					performance.getEntriesByType("paint").length > 0,
+			),
 		)
-		.toBeGreaterThan(0);
+		.toBe(true);
 	await body.evaluate(twoFrames);
 }
 
