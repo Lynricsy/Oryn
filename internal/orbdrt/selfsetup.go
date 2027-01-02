@@ -138,6 +138,8 @@ func (r *Runtime) handleSock(ctx context.Context, method string, params json.Raw
 		return r.snapshotCall(ctx, method, params)
 	case orbsock.MethodUndoNotice:
 		return r.undoNoticeCall(params)
+	case orbsock.MethodRulesGet:
+		return r.rulesGet(ctx, params)
 	case orbsock.MethodSetupRerun:
 		var p orbsock.RerunParams
 		if err := decodeSock(params, &p); err != nil {

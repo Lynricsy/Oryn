@@ -149,6 +149,9 @@ const (
 	// 主人撤回、恢复过哪些文件改动是当前对话分支还不知道的（UndoNoticeParams → UndoNoticeResult）；扩展在一轮开始前问。
 	// 只在 orbd.sock 上，runner.sock 不提供。
 	MethodUndoNotice = "undo.notice"
+	// 主人定的规矩里，调用方线程现在该照做的（apigen.LinkCtlRulesGetParams → LinkCtlRulesGetResult）；扩展在每条消息送达前问。
+	// 控制面两秒内没回时给上次那份。orbd.sock 与 runner.sock 都提供。
+	MethodRulesGet = "rules.get"
 
 	// Agent 沙箱（M30，docs/plan-m30.md C5）：sandbox.call（SandboxCallParams）由 orbd 在 link 上打开一条 `sandbox` 流转给
 	// 控制面，op 与 params 原样放进请求行；exec 的输出作为 stdout / stderr 日志流回，结果是控制面回的 result 原文，

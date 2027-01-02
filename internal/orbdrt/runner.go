@@ -468,6 +468,8 @@ func (r *Runtime) serveRunnerSocket(ctx context.Context) {
 			return r.artifactCall(ctx, params)
 		case orbsock.MethodLibraryPut:
 			return r.libraryPut(ctx, params)
+		case orbsock.MethodRulesGet:
+			return r.rulesGet(ctx, params)
 		case orbsock.MethodRefsList:
 			res, _, err := r.handleThreadSock(ctx, method, params)
 			return res, err
