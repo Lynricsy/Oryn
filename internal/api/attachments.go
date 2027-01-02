@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
@@ -144,9 +145,18 @@ func (s *Server) ListThreadAttachments(w http.ResponseWriter, r *http.Request, i
 		writeAttachErr(w, err)
 		return
 	}
+	inForks, err := svc.InForks(r.Context(), id)
+	if err != nil {
+		writeAttachErr(w, err)
+		return
+	}
 	out := apigen.AttachmentList{Attachments: make([]apigen.Attachment, 0, len(list))}
 	for _, a := range list {
-		out.Attachments = append(out.Attachments, attachmentAPI(a))
+		item := attachmentAPI(a)
+		if slices.Contains(inForks, a.ID) {
+			item.InForks = new(true)
+		}
+		out.Attachments = append(out.Attachments, item)
 	}
 	ptrs := make([]*apigen.Attachment, len(out.Attachments))
 	for i := range out.Attachments {

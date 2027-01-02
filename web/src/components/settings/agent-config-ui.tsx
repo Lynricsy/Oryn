@@ -183,6 +183,7 @@ export function ConfirmDeleteDialog({
 	return (
 		<Dialog
 			open
+			confirm
 			wrapTitle
 			onClose={onClose}
 			title={t("agentPages.deleteTitle", { name })}

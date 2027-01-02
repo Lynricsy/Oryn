@@ -51,6 +51,7 @@ import { Icon, type IconName } from "./icons";
 import { MenuSheet } from "./MenuSheet";
 import type { PanelSpec } from "./menu-panel";
 import { OrbBead } from "./OrbBead";
+import { useRevealAlert } from "./reveal-alert";
 import { SlideAway, useDragClose, useKeyboardGlide } from "./sheet-motion";
 import "./float-box.css";
 
@@ -404,6 +405,7 @@ export function Dialog({
 	const liveRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	useRevealAlert(panelRef, bodyRef, open);
 	const requestClose = () => {
 		if (
 			unsaved !== undefined ||

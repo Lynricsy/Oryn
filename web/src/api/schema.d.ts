@@ -22880,6 +22880,8 @@ export interface components {
             createdAt: components["schemas"]["TimestampMs"];
             /** @description 已发布时的公开 URL（`<public_url>/f/<slug>/<文件名>`）；未发布省略 */
             publicUrl?: string;
+            /** @description 从这条线程分叉出去的线程（含已归档的）也在用它，删掉后那边也没了。只在列线程附件时给，没有时省略 */
+            inForks?: boolean;
         };
         AttachmentList: {
             attachments: components["schemas"]["Attachment"][];

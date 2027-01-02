@@ -92,10 +92,8 @@ describe("GoalDialog", () => {
 		});
 		expect(within(replace).getByText(warning)).toBeTruthy();
 		// 已有目标时不给引导式设定（Core 会拒绝）
-		expect(
-			within(replace).queryByRole("button", { name: "引导式设定" }),
-		).toBeNull();
-		fireEvent.click(within(replace).getByRole("button", { name: "替换目标" }));
+		expect(screen.queryByRole("button", { name: "引导式设定" })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "替换目标" }));
 		await vi.waitFor(() =>
 			expect(sentFrames(cmd)).toEqual([
 				{ type: "set_goal", objective: "改做 Goal 截图" },
@@ -169,7 +167,7 @@ describe("GoalDialog", () => {
 			within(set).getByText(/当前目标已暂停：先继续或放弃它/),
 		).toBeTruthy();
 		// 不摆一套禁用的表单
-		expect(within(set).queryByRole("button", { name: "设定目标" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "设定目标" })).toBeNull();
 		expect(within(set).queryByRole("textbox")).toBeNull();
 	});
 
@@ -195,10 +193,8 @@ describe("GoalDialog", () => {
 		fireEvent.change(within(set).getByRole("textbox", { name: /token 预算/ }), {
 			target: { value: "80000" },
 		});
-		expect(
-			within(set).getByRole("button", { name: "引导式设定" }),
-		).toBeTruthy();
-		fireEvent.click(within(set).getByRole("button", { name: "设定目标" }));
+		expect(screen.getByRole("button", { name: "引导式设定" })).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "设定目标" }));
 		await vi.waitFor(() =>
 			expect(sentFrames(cmd)).toEqual([
 				{ type: "set_goal", objective: "修好登录", tokenBudget: 80_000 },

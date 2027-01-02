@@ -39,11 +39,7 @@ export function OwnerBriefDialog({
 			onClose={close}
 			wide
 			title={t("memoryPage.owner.brief.title")}
-			footer={
-				<Button variant="primary" onClick={close}>
-					{t("common.close")}
-				</Button>
-			}
+			footer={<Button onClick={close}>{t("common.close")}</Button>}
 		>
 			<div className="flex flex-col gap-3 text-sm">
 				<p className="text-muted">{t("memoryPage.owner.brief.intro")}</p>
