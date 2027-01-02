@@ -44,9 +44,9 @@ export interface LineDock {
 const overlayOutside = (dock: HTMLElement): boolean =>
 	[
 		...document.querySelectorAll(
-			":popover-open, [role=dialog], [role=menu], [role=listbox]",
+			"[data-floating], [role=dialog], [role=menu], [role=listbox]",
 		),
-	].some((el) => el.matches(":popover-open") || !dock.contains(el));
+	].some((el) => el.matches("[data-floating]") || !dock.contains(el));
 
 export function useLineDock({
 	resetKey,
