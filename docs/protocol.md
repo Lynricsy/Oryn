@@ -7952,3 +7952,62 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - **留存**：密文绑定记录 id 与请求 id，有了结局的同一条 UPDATE 里清空。日志、导出、分享和暂存接口都不含答案。没有内容的结局保留 24 小时，每小时清理；送出后按原有作答规则保存。
 - **事件**：`held_answer.changed {answer}`，每次转换发一次，只发私有连接，不含内容。WS 重新 open 后取一次列表。
 
+## 项目规矩
+
+主人给项目定的、这个项目的线程一直要照做的话。只有主人能让一条生效、改、停或删。服务在 `internal/rules`。
+
+### 数据
+
+迁移 `0211_project_rules.sql` 只加三张新表，不动旧表，降级只删它们：
+
+- `project_rules`：`id`（`prl_<ulid>`）、`text`（一行，至多 120 字）、`topic`（什么时候用得上，至多 12 字，空 = 一直）、`scope`（`project` / `assistant` / `space`，后者带 `space_id`）、`state`（`proposed` / `active` / `paused` / `declined`）、`rev`（每改一次加一）。
+- `project_rule_sources`：从哪句话来。`verified` 只由控制面自己核对后写，转述（`kind = relay`）的写不成核对过（CHECK）。
+- `project_rule_dispatches`：派活的消息各交代了哪几条，正文不存。
+
+生效中的合计至多 2000 字（`text` 与 `topic` 都算），线程拿到的只会更少。超了不让再生效，回 `rules_full`，从不截短。一个项目至多 200 条，含停用、提议与不要的。
+
+### 接口
+
+|方法与路径|操作|助手、Bot、协调者|说明|
+|---|---|---|---|
+|`GET /api/v1/projects/{id}/rules`|`listProjectRules`|deny|`ProjectRuleList{rules, chars, maxChars}`，含出处里的原话|
+|`POST /api/v1/projects/{id}/rules`|`createProjectRule`|deny|主人自己写一条，马上生效|
+|`PATCH /api/v1/projects/{id}/rules/{ruleId}`|`updateProjectRule`|deny|`rev` 对不上 → 409 `conflict`；提议可以生效或不要，点过头的在生效与停用之间换|
+|`DELETE /api/v1/projects/{id}/rules/{ruleId}`|`deleteProjectRule`|deny|连出处一起删|
+
+访问令牌调不了这四个接口。
+
+### 管谁
+
+按建线程时记下的来处认（`rules.applies`），不看内容，分叉与子线程沿用来源线程的：
+
+- `project`：这个项目的全部工作线程。
+- `assistant`：主 Bot 来源（`origin_bot_id = bot_primary`）且不在 Space 里的。别的 Bot 派的不算。
+- `space`：`space_id` 相同的。
+
+没有项目的线程一条也没有。由不可信输入驱动的线程（`untrusted`）与换人查的检查对话不带。
+
+### 送进线程
+
+ctl `rules.get`（orbd→orynd 请求，orbd.sock 与 runner.sock 都提供，runner link 白名单放行）：`LinkCtlRulesGetParams{threadId}` → `LinkCtlRulesGetResult{rules: [{id, rev, text, topic}]}`，不含原话。调用方须是发起 link 的机器上的工作线程，否则 `forbidden`。
+
+orbd 至多等控制面 2 秒。取到就记在 `~/.oryn/rules/<threadId>.json`；没取到用上次那份并记一行日志，从没取到过才报错，这时什么都不带，消息照常送。控制面回 `method_not_found`（没有这个功能）时不用上次那份。
+
+规矩写进对话，不进系统提示词，长对话的缓存不作废。扩展（`oryn-orb.ts` 的 `registerRules`）把它写成一条 `customType: "oryn-rules"`、`display: false` 的 `custom_message`，`details`：
+
+```ts
+{
+  id: string; at: number;
+  why: "new" | "changed" | "again"; // 第一次、有变化、压缩掉了再说一遍
+  add: { id; rev; text; topic; was? }[]; // was 是改之前的写法
+  gone: { id; rev; text; topic }[];      // 不再算数的
+  total: number;                          // 说完之后一共照做几条
+}
+```
+
+- **变了什么**（`before_agent_start`）：每条消息、插话、排队的消息、崩溃后的自动续跑送达前问一次，和这条对话分支上说过的比，只写新加、改了和不再算数的。没有新消息就起跑的一轮（`retry`、额度恢复后接着做）在 `agent_start` 时问。
+- **丢了什么**（`context`）：每次请求模型前核对它看得到哪几条，被压缩掉的补在末尾并写进会话文件。不排队、不另起请求；已经发过的前缀不变。一条规矩都没有时不注册这个处理器，请求与没有这个功能时逐字节一样。
+- **送没送到**只看对话里有没有这条说明：消息在受理前被拒，就没有说明，下一次照常带上。回退、分叉、切换分支之后按所在分支重新判断。
+- 子 agent 各有各的对话，起跑时各送一份，跑着时不更新；限制了工具、不加载扩展的子 agent 拿不到。
+
+公开页（`transcript.Public`）与三种导出（`transcript.WithoutProjectRules`）都把这条说明清成只剩类型的空壳。
