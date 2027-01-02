@@ -37,6 +37,8 @@ const (
 	CodeWorkspaceRestoring = "workspace_restoring"
 	// CodeWorkspaceSaved：线程的工作区已保存（orb 已被回收）；发一条消息即可恢复。
 	CodeWorkspaceSaved = "workspace_saved"
+	// CodeWorkspaceArchiveCorrupt：存档清单损坏，重投同一条消息不能恢复环境。
+	CodeWorkspaceArchiveCorrupt = "workspace_archive_corrupt"
 	// RestoreFailedPrefix 是恢复失败时线程错误原因（Thread.error.reason）的前缀：restore_failed: <error_code>: <详情>。
 	RestoreFailedPrefix = "restore_failed"
 )
@@ -122,12 +124,25 @@ func (s *Service) RestoreWorkspace(ctx context.Context, threadID, by string) (Or
 	return s.swapViewByID(ctx, op)
 }
 
+// 和导入使用同一个清单解码器，不能等到建出新环境、收下消息后才发现无法恢复。
+func (s *Service) restoreArchive(ctx context.Context, id string) (db.WorkspaceArchive, error) {
+	a, err := s.wsa.Get(ctx, id)
+	if err != nil || a.State != archiveStateReady {
+		return db.WorkspaceArchive{}, errf("no_orb", "this thread's saved workspace is no longer available")
+	}
+	if _, err := wsarchive.Manifest(a); err != nil {
+		slog.Warn("工作区存档清单损坏，无法恢复", "archive", id, "err", err)
+		return db.WorkspaceArchive{}, errf(CodeWorkspaceArchiveCorrupt, "This thread's workspace archive is damaged. The environment cannot be restored. Do not retry; start a new thread.")
+	}
+	return a, nil
+}
+
 // startRestore 启动归档的恢复并返回搬迁 id：已有未结束的恢复（swap_ops_active_from：来源是归档的 orb）时直接加入。
 // 归档不是 ready（已过期、被释放）或已没有挂在它上面的线程 → no_orb。
 func (s *Service) startRestore(ctx context.Context, archiveID, by string) (string, error) {
-	a, err := s.wsa.Get(ctx, archiveID)
-	if err != nil || a.State != archiveStateReady {
-		return "", errf("no_orb", "this thread's saved workspace is no longer available")
+	a, err := s.restoreArchive(ctx, archiveID)
+	if err != nil {
+		return "", err
 	}
 	prov, typ, err := s.restoreTarget(ctx, a)
 	if err != nil {
@@ -227,9 +242,9 @@ func (s *Service) restoreGateLocked(ctx context.Context, t *thread, cmdType stri
 	if row.WorkspaceArchiveID == nil {
 		return "", noOrb
 	}
-	a, err := s.wsa.Get(ctx, *row.WorkspaceArchiveID)
-	if err != nil || a.State != archiveStateReady {
-		return "", noOrb
+	a, err := s.restoreArchive(ctx, *row.WorkspaceArchiveID)
+	if err != nil {
+		return "", err
 	}
 	if !heldCommands[cmdType] {
 		return "", s.savedErr(ctx, a)

@@ -690,6 +690,25 @@ func TestReleaseContinueFixingBeforeDeliver(t *testing.T) {
 	assert.Len(t, e.delivered(), 1)
 }
 
+func TestBrokenArchiveEndsRelease(t *testing.T) {
+	e := newReleaseEnv(t)
+	require.NoError(t, e.st.Q.CreateOwner(e.ctx, db.CreateOwnerParams{DisplayName: "o", UserHandle: []byte("h"), CreatedAt: 1}))
+	_, err := e.st.Q.SetOwnerLanguage(e.ctx, "en")
+	require.NoError(t, err)
+	e.publish("1.2.3", relSHA(1))
+	require.Equal(t, "handled", e.fire(e.addRun(relSHA(1), bump, "completed", "failure")))
+	e.s.th = &hookThreads{Threads: e.ct, hook: func(string) error {
+		return &threads.Error{Code: "workspace_archive_corrupt", Message: "Do not retry"}
+	}}
+	e.publish("1.2.3", relSHA(2))
+	assert.Contains(t, e.fire(e.addRun(relSHA(2), bump+": fix", "completed", "failure")), "workspace_archive_corrupt")
+	assert.Equal(t, releaseFailed, e.release("1.2.3").State)
+	posts := e.posts()
+	require.NotEmpty(t, posts)
+	assert.Contains(t, posts[len(posts)-1], "workspace archive is damaged")
+	assert.NotContains(t, posts[len(posts)-1], "Do not retry")
+}
+
 // 投递返回普通错误：状态、轮数与 updated_at 回滚到调用前；重试成功后轮数只加 1。
 func TestReleaseContinueDeliverErrorRollsBack(t *testing.T) {
 	e := newReleaseEnv(t)

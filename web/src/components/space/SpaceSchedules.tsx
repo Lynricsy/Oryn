@@ -8,6 +8,7 @@ import { type Schedule, useSchedules } from "../../api/schedule-queries";
 import type { Space } from "../../api/space-queries";
 import { formatRelative } from "../../lib/format";
 import { describeSchedule } from "../../lib/schedule";
+import { pauseLabel } from "../../lib/schedule-state";
 import { BotTag } from "../assistant/bot-options";
 import { RailEmpty, RailLoadError, RailRow, RailTile } from "../rail/parts";
 import { ScheduleDialog } from "../schedule/ScheduleDialog";
@@ -79,11 +80,7 @@ function SpaceScheduleRow({
 					/>
 				</div>
 				{!s.enabled ? (
-					<InfoTag>
-						{s.pausedReason
-							? t(`schedule.pausedReason.${s.pausedReason}`)
-							: t("schedule.paused")}
-					</InfoTag>
+					<InfoTag>{pauseLabel(s, t)}</InfoTag>
 				) : (
 					last && (
 						<InfoTag tone={LAST_TONE[last]}>

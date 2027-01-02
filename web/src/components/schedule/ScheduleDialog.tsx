@@ -73,7 +73,7 @@ import {
 	SCHEDULE_PLACEHOLDERS,
 	splitEvery,
 } from "../../lib/schedule";
-import { knownReason } from "../../lib/schedule-state";
+import { archivePaused, knownReason } from "../../lib/schedule-state";
 import { parseTitleCard } from "../../lib/title";
 import { useModelCaps } from "../../state/model-caps";
 import { useIndex } from "../../state/stores";
@@ -965,10 +965,14 @@ function ScheduleForm({
 						</Callout>
 					</div>
 				)}
-				{existing?.pausedReason === "failures" && (
-					<Callout tone="warn" title={t("schedule.autoPaused")}>
-						{t("schedule.autoPausedHint", { n: existing.failures })}
-					</Callout>
+				{existing && archivePaused(existing) ? (
+					<Callout tone="warn">{t("schedule.archivePausedNotice")}</Callout>
+				) : (
+					existing?.pausedReason === "failures" && (
+						<Callout tone="warn" title={t("schedule.autoPaused")}>
+							{t("schedule.autoPausedHint", { n: existing.failures })}
+						</Callout>
+					)
 				)}
 				{existing?.pausedReason === "archived" && (
 					<Callout tone="neutral">{t("schedule.pausedArchived")}</Callout>

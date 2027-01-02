@@ -928,6 +928,22 @@ describe("agent 未就绪时发送：转录先显示「发送中」气泡", () =
 		expect(sending()).toHaveLength(2);
 	});
 
+	it("存档损坏：保留刚才的输入并说明对话还在", async () => {
+		cmd.mockRejectedValueOnce(
+			new OmpCommandError(
+				"prompt",
+				"workspace_archive_corrupt",
+				"do not retry",
+			),
+		);
+		mount();
+		type("接着做");
+		await act(async () => enter());
+		expect(box().value).toBe("接着做");
+		expect(screen.getByRole("alert")).toHaveTextContent("对话还在");
+		expect(screen.getByRole("alert")).toHaveTextContent("新建线程");
+	});
+
 	it("发送失败：气泡消失，草稿与附件放回输入区，显示错误", async () => {
 		const att: Attachment = {
 			id: "att_1",

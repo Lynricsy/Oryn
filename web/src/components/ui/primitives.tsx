@@ -1718,6 +1718,7 @@ const FRIENDLY_CODES = [
 	// 工作区回收与恢复（M39）
 	"workspace_saved",
 	"workspace_restoring",
+	"workspace_archive_corrupt",
 	// Bot 导入导出（M47）
 	"import_in_progress",
 	"bot_memory_unavailable",

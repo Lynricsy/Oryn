@@ -608,7 +608,19 @@ func (s *Service) deliver(ctx context.Context, fp fireParams, text string) {
 		delete(s.pending, fp.runID)
 		s.dropOpenLocked(threadID, fp.runID)
 		s.mu.Unlock()
-		s.deliveryFailed(ctx, fp.sc, threadID, fp.runID, errText(err))
+		if te, ok := errors.AsType[*threads.Error](err); ok && te.Code == threads.CodeWorkspaceArchiveCorrupt {
+			s.finishRun(ctx, fp.sc.ID, fp.runID, runFailed, te.Code)
+			paused := s.countFailure(ctx, fp.sc.ID, true)
+			zh := fmt.Sprintf("定时「%s」没有送达：工作区的存档坏了，恢复不了。", cmp.Or(fp.sc.Name, unnamedZH))
+			en := fmt.Sprintf("Schedule %q was not delivered because the workspace archive is damaged and cannot be restored.", displayName(fp.sc.Name))
+			if paused {
+				zh += "这条定时已暂停。"
+				en += " The schedule has been paused."
+			}
+			s.post(ctx, threadID, "", s.st.OwnerText(ctx, zh, en))
+		} else {
+			s.deliveryFailed(ctx, fp.sc, threadID, fp.runID, errText(err))
+		}
 		return
 	}
 	stop := s.cfg.AfterFunc(s.cfg.DeliverTimeout, func() { s.enqueue(event{kind: evTimeout, runID: fp.runID}) })
@@ -639,7 +651,7 @@ func (s *Service) deliveryFailed(ctx context.Context, sc db.Schedule, threadID, 
 	s.post(ctx, threadID, "", s.st.OwnerText(ctx,
 		fmt.Sprintf("定时「%s」这次没送达：%s", cmp.Or(sc.Name, unnamedZH), reason),
 		fmt.Sprintf("Scheduled run %q could not be delivered: %s", displayName(sc.Name), reason)))
-	s.countFailure(ctx, sc.ID)
+	s.countFailure(ctx, sc.ID, false)
 }
 
 // createThread 以运行 id 为标签新建线程（契约 C1.5）：首条提示词的终态由 TurnEnded 结算。
@@ -680,7 +692,7 @@ func (s *Service) createThread(ctx context.Context, fp fireParams, loc *time.Loc
 		reason := truncate(errText(err), maxRunError)
 		s.finishRun(ctx, sc.ID, fp.runID, runFailed, reason)
 		s.post(ctx, "", s.noticeTitle(ctx, sc.Name), s.st.OwnerText(ctx, "定时运行没能开出线程："+reason, "Scheduled run could not start a thread: "+reason))
-		s.countFailure(ctx, sc.ID)
+		s.countFailure(ctx, sc.ID, false)
 		return
 	}
 	if err := s.st.Q.SetScheduleRunThread(ctx, db.SetScheduleRunThreadParams{ID: fp.runID, ThreadID: &t.ID}); err != nil {
@@ -833,7 +845,7 @@ func (s *Service) applyState(ctx context.Context, run db.ScheduleRun, threadID, 
 		default:
 			s.dropOpen(threadID, run.ID)
 			s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, "thread_error")
-			s.countFailure(ctx, run.ScheduleID)
+			s.countFailure(ctx, run.ScheduleID, false)
 		}
 	case apigen.ThreadStateAwaitingInput:
 		if run.Status == runRunning {
@@ -931,7 +943,7 @@ func (s *Service) settle(ctx context.Context, run db.ScheduleRun, threadID strin
 			}
 		}
 		s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, reason)
-		s.countFailure(ctx, run.ScheduleID)
+		s.countFailure(ctx, run.ScheduleID, false)
 		s.handOff(ctx, run, threadID, "failed", ev, reason)
 	default:
 		s.finishRun(ctx, run.ScheduleID, run.ID, runFailed, "outcome_unknown")
@@ -1130,30 +1142,35 @@ func (s *Service) finishRun(ctx context.Context, scheduleID, runID, status, reas
 	s.notifyChanged(scheduleID)
 }
 
-// countFailure 计一次失败；达到 MaxFailures 且仍启用时自动暂停并通知。
-func (s *Service) countFailure(ctx context.Context, scheduleID string) {
+// countFailure 返回这次是否暂停了定时。永久错误由投递方把暂停和失败合成一条通知。
+func (s *Service) countFailure(ctx context.Context, scheduleID string, permanent bool) bool {
 	sc, err := s.st.Q.GetSchedule(ctx, scheduleID)
 	if err != nil {
-		return
+		return false
 	}
-	if s.missing(ctx, sc) {
-		return // 不是任务本身的失败：之后的触发由 decide 拦下并通知
+	if !permanent && s.missing(ctx, sc) {
+		return false // 不是任务本身的失败：之后的触发由 decide 拦下并通知
 	}
 	failures := sc.Failures + 1
-	if failures < int64(s.cfg.MaxFailures) || !sc.Enabled {
+	if !sc.Enabled || (!permanent && failures < int64(s.cfg.MaxFailures)) {
 		if err := s.st.Q.SetScheduleFailures(ctx, db.SetScheduleFailuresParams{ID: scheduleID, Failures: failures}); err != nil {
 			slog.Warn("schedule: 记录失败次数失败", "schedule", scheduleID, "err", err)
 		}
-		return
+		return false
 	}
 	if err := s.st.Q.SetScheduleEnabled(ctx, db.SetScheduleEnabledParams{
 		ID: scheduleID, Enabled: false, PausedReason: new(pausedFailures), Failures: failures, UpdatedAt: s.cfg.Now().UnixMilli(),
 	}); err != nil {
 		slog.Warn("schedule: 自动暂停失败", "schedule", scheduleID, "err", err)
-		return
+		return false
+	}
+	threadID := deref(sc.ThreadID)
+	s.changed(ctx, scheduleID, threadID)
+	if permanent {
+		slog.Warn("schedule: 存档损坏，定时已暂停", "schedule", scheduleID, "code", threads.CodeWorkspaceArchiveCorrupt)
+		return true
 	}
 	slog.Info("schedule: 连续失败后自动暂停", "schedule", scheduleID, "failures", failures)
-	threadID := deref(sc.ThreadID)
 	title := ""
 	if threadID == "" {
 		title = s.noticeTitle(ctx, sc.Name)
@@ -1161,7 +1178,7 @@ func (s *Service) countFailure(ctx context.Context, scheduleID string) {
 	s.post(ctx, threadID, title, s.st.OwnerText(ctx,
 		fmt.Sprintf("定时「%s」连续失败 %d 次，已暂停", cmp.Or(sc.Name, unnamedZH), failures),
 		fmt.Sprintf("Schedule %q was paused after %d consecutive failures", displayName(sc.Name), failures)))
-	s.changed(ctx, scheduleID, threadID)
+	return true
 }
 
 // missing 报告定时所在线程的机器是否不见了。

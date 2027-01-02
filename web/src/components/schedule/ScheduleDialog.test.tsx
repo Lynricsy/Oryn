@@ -332,6 +332,32 @@ describe("ScheduleDialog：每次新建线程", () => {
 		);
 	});
 
+	it("存档损坏立即暂停：提示真实原因，运行记录不显示错误码", async () => {
+		const id = M9_IDS.threadSchedule;
+		const schedule = server.automation.schedules.find((s) => s.id === id);
+		if (!schedule?.lastRun) throw new Error("缺少线程定时的运行记录");
+		schedule.enabled = false;
+		delete schedule.nextRunAt;
+		schedule.pausedReason = "failures";
+		schedule.failures = 1;
+		schedule.lastRun = {
+			...schedule.lastRun,
+			status: "failed",
+			error: "workspace_archive_corrupt",
+		};
+		server.automation.runs.set(id, [schedule.lastRun]);
+		mount({ mode: "thread", threadId: M9_IDS.scheduledThread }, id);
+		await ready();
+		const runs = await within(dialog()).findByTestId("schedule-runs");
+		const reason = "工作区的存档坏了，恢复不了";
+		expect(within(runs).getByText(reason)).toBeVisible();
+		expect(within(dialog()).getByText(`${reason}，已暂停`)).toBeVisible();
+		expect(within(dialog()).getAllByText(reason)).toHaveLength(1);
+		expect(dialog()).not.toHaveTextContent(
+			/连续失败|workspace_archive_corrupt/,
+		);
+	});
+
 	it("连续失败自动暂停：顶部提示，运行行显示错误原文", async () => {
 		mount({ mode: "new_thread" }, M9_IDS.failingSchedule);
 		await ready();

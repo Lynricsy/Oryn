@@ -700,6 +700,14 @@ func (s *Service) flushKey(ctx context.Context, k outboxKey, now time.Time) {
 	switch {
 	case err == nil:
 		return
+	case errors.As(err, &te) && te.Code == threads.CodeWorkspaceArchiveCorrupt:
+		s.settleOutbox(ctx, k.threadID, sent, true)
+		slog.Warn("github: 工作区存档损坏，回流未送达", "thread", k.threadID, "repo", repo, "number", k.number, "code", te.Code)
+		if _, told := s.archiveTold.LoadOrStore(k.threadID, struct{}{}); !told && s.n != nil {
+			s.postThreadError(ctx, k.threadID, s.st.OwnerText(ctx,
+				"GitHub 消息没有送达：工作区的存档坏了，恢复不了。",
+				"GitHub messages were not delivered because the workspace archive is damaged and cannot be restored."))
+		}
 	case errors.As(err, &te) && (te.Code == "not_found" || te.Code == "archived"):
 		// 线程没了：丢弃
 		s.settleOutbox(ctx, k.threadID, sent, true)

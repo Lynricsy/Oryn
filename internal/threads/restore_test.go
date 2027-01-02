@@ -605,6 +605,75 @@ func (w *wsEnv) restoreFailed(thread, archiveID string, op db.SwapOp, code strin
 	assert.True(w.t, w.held(thread), "暂持的消息留在 startup_frames")
 }
 
+type windowArchives struct {
+	threads.WorkspaceArchives
+	err error
+}
+
+func (a windowArchives) Get(context.Context, string) (db.WorkspaceArchive, error) {
+	return db.WorkspaceArchive{State: "writing"}, a.err
+}
+
+func TestRestoreDeleteWindowKeepsUnconfirmedMessages(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"查询失败", errors.New("read failed")}, {"还没就绪", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWSEnv(t)
+			w.wsa = windowArchives{w.wa, tc.err}
+			w.restart()
+			id := w.newThread("")
+			w.deleteWindow(w.orbOf(id), id)
+			w.prompt(id, "暂存这句")
+			assert.True(t, w.held(id))
+		})
+	}
+}
+
+func TestBrokenArchiveRejectsBeforeRestore(t *testing.T) {
+	w := newWSEnv(t)
+	id := w.newThread("")
+	arc := w.reclaim(w.orbOf(id))
+	_, err := w.st.DB.ExecContext(w.ctx, `UPDATE workspace_archives SET manifest = CAST('{"version":' AS BLOB) WHERE id = ?`, arc)
+	require.NoError(t, err)
+	before := w.archive(arc)
+	file, err := os.ReadFile(w.wa.Path(arc))
+	require.NoError(t, err)
+	check := func(err error) {
+		t.Helper()
+		require.Equal(t, "workspace_archive_corrupt", errCodeOf(err))
+		assert.NotContains(t, err.Error(), "JSON")
+		assert.NotContains(t, err.Error(), arc)
+	}
+
+	saved, err := w.s.PutComposerDraft(w.ctx, id, threads.ComposerDraftInput{Text: "接着做", Device: "web"})
+	require.NoError(t, err)
+	frame, err := json.Marshal(map[string]any{"type": "prompt", "message": "接着做", "orynKey": "test_archived",
+		"orynDraft": map[string]any{"rev": saved.Draft.Rev, "device": "web"}})
+	require.NoError(t, err)
+	check(w.s.Command(w.ctx, id, frame, nil))
+	draft, err := w.s.GetComposerDraft(w.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "接着做", draft.Text)
+
+	for _, m := range []threads.AutoMessage{{Text: "预约", Tag: "run"}, {Text: "派发", Peer: "peer", Key: "dispatch_test"}} {
+		_, err := w.s.Deliver(w.ctx, id, m, nil)
+		check(err)
+		assert.Contains(t, err.Error(), "retry")
+	}
+	_, err = w.s.RestoreWorkspace(w.ctx, id, "owner")
+	check(err)
+	check(w.s.Wake(w.ctx, id))
+	_, err = w.st.Q.GetLatestSwapOpByArchive(w.ctx, arc)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	assert.False(t, w.held(id))
+	assert.Equal(t, before, w.archive(arc))
+	after, err := os.ReadFile(w.wa.Path(arc))
+	require.NoError(t, err)
+	assert.Equal(t, file, after)
+}
+
 // 不触发恢复的入口与无备份的线程：Fork / 非消息命令 → workspace_saved；归档已过期（释放）→ 发消息、唤醒、
 // POST …/workspace/restore 都是 no_orb；线程有 orb 时 POST …/workspace/restore → conflict。
 func TestRestoreNoOrbCases(t *testing.T) {

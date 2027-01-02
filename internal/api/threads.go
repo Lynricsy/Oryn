@@ -89,8 +89,9 @@ var threadErrStatus = map[string]int{
 	// M38：不可信线程要求 Agent GitHub 账号
 	threads.CodeGithubAgentRequired: http.StatusConflict,
 	// M39：工作区保存与恢复
-	threads.CodeWorkspaceRestoring: http.StatusConflict,
-	threads.CodeWorkspaceSaved:     http.StatusConflict,
+	threads.CodeWorkspaceRestoring:      http.StatusConflict,
+	threads.CodeWorkspaceSaved:          http.StatusConflict,
+	threads.CodeWorkspaceArchiveCorrupt: http.StatusConflict,
 	// M53：中途挂载关联仓库
 	threads.CodeMountLimit:     http.StatusConflict,
 	threads.CodeMountNameTaken: http.StatusConflict,

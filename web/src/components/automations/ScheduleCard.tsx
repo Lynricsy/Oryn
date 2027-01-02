@@ -18,11 +18,13 @@ import {
 	describeSchedule,
 } from "../../lib/schedule";
 import {
+	archivePaused,
 	clockOf,
 	currentRun,
 	dayOf,
 	formatNext,
 	formatRunTime,
+	knownReason,
 	needsOwner,
 	runMs,
 	runReason,
@@ -59,6 +61,7 @@ function useTagText(
 			d: formatRunTime(runMs(last, now), t),
 		});
 	if (state === "failed") {
+		if (archivePaused(s)) return t("schedule.archivePaused");
 		if (s.pausedReason === "failures")
 			return t("automation.state.failedStopped", { n: s.failures });
 		return s.failures > 1
@@ -157,7 +160,7 @@ export const ScheduleCard = memo(function ScheduleCard({
 	const hint = [
 		title,
 		state === "failed" || state === "skipped"
-			? (last?.error ?? "")
+			? (knownReason(last?.error, t) ?? last?.error ?? "")
 			: s.nextRunAt === undefined
 				? ""
 				: formatDateTime(s.nextRunAt),

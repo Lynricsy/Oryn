@@ -216,6 +216,8 @@ type Service struct {
 	outboxSending map[string]bool
 	// outboxRetry 是没投成的各键的退避（受 outboxMu 保护）：每次投递都要现查作者权限，不能每轮都重试。
 	outboxRetry map[outboxKey]outboxBackoff
+	// 同一线程的存档损坏后，每批回流都结清，但只通知主人一次。
+	archiveTold sync.Map // threadID → struct{}
 
 	// whMu 保护 whN / whBytes：同时读体的 webhook 请求数与在途字节（见 ReserveWebhookBody）。
 	whMu    sync.Mutex

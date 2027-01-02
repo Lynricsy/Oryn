@@ -2287,7 +2287,9 @@ Docker 与 Firecracker 的 orb 一直用建它时镜像里的 orbd，唤醒不�
 |助手的线程文件工具（`coord/filetools.go` 的 `fileTarget`）、ctl `thread.pull`（`onThreadPull`）|不触发恢复：`workspace_saved`（「工作区已保存，给线程发消息即可恢复」）；没有归档仍是 `no_orb`|
 |`POST /api/v1/threads/{id}/workspace/restore`|启动或加入恢复，返回那一次搬迁|
 
-恢复启动失败只记日志：消息已持久化，下一条消息或重试接口会再启动。归档不是 `ready`（已过期、被释放）或已没有线程挂在上面 → `no_orb`。
+存档清单无法解码时，发消息、唤醒和手动恢复在受理前返回 `workspace_archive_corrupt`（HTTP 409），不建环境、不改存档。刚写的消息留在输入框，对话仍可读。定时的 `ScheduleRun.error` 记这个码，周期定时立即暂停（`pausedReason = failures`），一次性定时仍为 `done`。GitHub 回流结束该批投递，同一线程只通知一次（控制面重启后可再通知）。
+
+其他恢复启动失败只记日志：消息已持久化，下一条消息或重试接口会再启动。归档不是 `ready`（已过期、被释放）或已没有线程挂在上面 → `no_orb`。
 
 - **受理**（`startRestore(archive, by)`）：事务里先查 `GetActiveSwapOpByOrb(归档的 orb)`（`swap_ops_active_from` 保证一台 orb 只有一次未结束的搬迁）：已有同一归档的 `restore` 就加入，有别的搬迁 → `workspace_restoring`；否则写行（`stage = create_orb`、`archive_id` = 归档、`from_orb_id` = 已删除的来源 orb）与 `swap_op_threads`（`ListThreadsByArchive`：`orb_id` 为空、仍指向归档的线程，含已归档的）。消息或 `Wake` 触发时，行写入后再推送一次线程（`provisioning` + `restoring`）。
 - **`create_orb`**（`workspaceTarget` 的 `restore` 分支）：provider / 类型沿用归档的；provider 已停用、不存在、是 runner / 协调宿主或类型已不在类型表里时留空（`orbs.Create` 按项目默认解析，解析不出时失败码为 `no_provider`）。`GithubIdentity`、`Automation`、`Untrusted` 取归档行。桌面状态按归档的 `desktop_state` 显式指定：`profileId` 为空 = 显式无 Profile，不调用 `ResolveForNewOrb`；非空且 Profile 仍在 → 以显式指针与原模式解析；已被删除 → 以无 Profile 恢复并推 notice；出口覆盖经 `CreateParams.EgressOverride` 在 `insertOrb` 同一事务写入 `orb_desktops.proxy_override`，指向的代理已被删除时去掉并推 notice。不可信归档记着 Profile → 在建 orb 之前 `untrusted_profile` 失败。从不认领预热池；`Untrusted` 时 `orbs.Create` 不选用项目快照。目标与 `swap_ops.to_orb_id` 同事务写入，重启不建第二台。

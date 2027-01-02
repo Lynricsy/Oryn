@@ -14905,7 +14905,8 @@ type Error struct {
 	// `thread_quota_exceeded`（429，本令牌每小时建线程数已满，带 `Retry-After`）、`cursor_invalid`（409，游标已不在活动分支上）；
 	// `rate_limited`（429）与 `github_agent_required`（409）同上。
 	// M39（工作区保存与恢复）：`workspace_saved`（409，线程所在 orb 已因闲置被保存并释放；调用 agent、作答、fork、读写 orb 文件等
-	// 不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）。
+	// 不触发恢复的操作返回它，发消息即可恢复）、`workspace_restoring`（409，线程的工作区正在恢复，恢复完成前不接受消息以外的命令）、
+	// `workspace_archive_corrupt`（409，存档损坏，工作区无法恢复，不要重试）。
 	// 对话密钥（`/chat-secrets`）：`chat_secret_exists`（409，同名的命名密钥已存在且值不同，未给 `overwrite`）。
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -25010,7 +25011,7 @@ type Schedule struct {
 	// 线程内定时恒为 `skip`（`needs_input` 同样算未结束）。
 	Overlap ScheduleOverlap `json:"overlap"`
 
-	// PausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
+	// PausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停，或工作区存档损坏（`lastRun.error = workspace_archive_corrupt`）立即暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
 	PausedReason *SchedulePausedReason `json:"pausedReason,omitempty"`
 
 	// ProjectID `new_thread` 模式的项目；省略 = 无项目
@@ -25172,7 +25173,7 @@ type ScheduleMode string
 // 线程内定时恒为 `skip`（`needs_input` 同样算未结束）。
 type ScheduleOverlap string
 
-// SchedulePausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
+// SchedulePausedReason `user` 手动暂停；`failures` 连续 3 次失败后自动暂停，或工作区存档损坏（`lastRun.error = workspace_archive_corrupt`）立即暂停；`archived` 目标线程或项目已归档；`done` 一次性已触发或越过 `endsAt`；`bot_archived` 归属 Bot 或其主线已归档（M44，取消归档时自动恢复）；`out_of_scope` Space 协调者设的线程内定时，目标线程离开过该 Space 的可访问范围（不会自动恢复；主人可以随时恢复，线程回到范围内后协调者也能恢复）
 type SchedulePausedReason string
 
 // SchedulePreview defines model for SchedulePreview.
