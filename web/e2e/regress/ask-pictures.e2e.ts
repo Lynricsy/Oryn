@@ -353,6 +353,15 @@ test("答完等撤回时：没选的那个选项不再有悬停的样子，撤�
 		const before = await style();
 		await box.scrollIntoViewIfNeeded();
 		await box.locator("img").hover();
+		// 放大镜三种时候都亮。慢机器上几百毫秒里可能一帧没画，过渡停在起点：
+		// 先等它亮了，下面说「底色没变」才算数
+		await expect
+			.poll(() =>
+				box
+					.locator(".ask-pic-open > span")
+					.evaluate((e) => getComputedStyle(e).opacity),
+			)
+			.toBe("1");
 		await page.waitForTimeout(300);
 		return { before, over: await style() };
 	};
@@ -362,12 +371,6 @@ test("答完等撤回时：没选的那个选项不再有悬停的样子，撤�
 	await expect(card.locator("[data-ask-undo]")).toBeVisible();
 	const rest = await look();
 	expect(rest.over).toEqual(rest.before);
-	// 放大镜照旧亮起来
-	expect(
-		await box
-			.locator(".ask-pic-open > span")
-			.evaluate((e) => getComputedStyle(e).opacity),
-	).toBe("1");
 	await card.locator("[data-ask-undo]").click();
 	await page.waitForTimeout(600);
 	const again = await look();
