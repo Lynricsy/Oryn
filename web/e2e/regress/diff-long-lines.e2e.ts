@@ -134,6 +134,10 @@ const SURFACES: Record<string, (page: Page) => Promise<Locator>> = {
 	},
 };
 
+/** 选过单栏的人：电脑上默认是并排。 */
+const oneColumn = (page: Page) =>
+	page.addInitScript(() => localStorage.setItem("oryn.diff.split", "0"));
+
 /** 连成一页的完整对比不显示 hunk 头。 */
 const tails = (name: string) =>
 	name === "完整对比" ? LINES : [...LINES, "函数末尾"];
@@ -217,6 +221,7 @@ async function scrollRight(page: Page, rows: Locator) {
 
 for (const [name, enter] of Object.entries(SURFACES)) {
 	test(`${name}：单栏的长行滚到底能看到整行末尾`, async ({ page }) => {
+		await oneColumn(page);
 		const rows = await enter(page);
 		await expect(rows.locator("[data-row]").nth(4)).toBeVisible();
 		for (const tail of LINES)
@@ -240,9 +245,9 @@ for (const name of ["改动面板", "本轮改动", "完整对比"]) {
 		isMobile,
 	}) => {
 		test.skip(isMobile, "手机宽度不足以并排，固定单栏");
+		// 电脑上没选过时就是并排
 		const rows = await SURFACES[name]?.(page);
 		if (!rows) throw new Error(name);
-		await page.getByRole("button", { name: "并排显示" }).first().click();
 		await expect(rows.locator("[data-side=old]").first()).toBeVisible();
 		for (const tail of tails(name)) {
 			await rows.getByText(tail).first().scrollIntoViewIfNeeded();
@@ -254,6 +259,7 @@ for (const name of ["改动面板", "本轮改动", "完整对比"]) {
 test("完整对比：一个文件滑到右边，别的文件还在最左，上下翻也不变", async ({
 	page,
 }) => {
+	await oneColumn(page);
 	const rows = await SURFACES.完整对比?.(page);
 	if (!rows) throw new Error("没有完整对比");
 	await expect(rows.locator("[data-row]").nth(4)).toBeVisible();
@@ -285,6 +291,7 @@ test("完整对比：一个文件滑到右边，别的文件还在最左，上�
 test("几千行的 diff：横向滚过去再往下翻，横向位置不跳回，仍只挂载视口附近的行", async ({
 	page,
 }) => {
+	await oneColumn(page);
 	const rows = await openChanges(
 		page,
 		`${[

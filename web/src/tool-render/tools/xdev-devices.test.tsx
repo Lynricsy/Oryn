@@ -31,8 +31,8 @@ function renderDevice(
 	);
 }
 
-const sum = (c: HTMLElement) => c.querySelector(".tv-sum");
-const meta = (c: HTMLElement) => c.querySelector(".tv-meta");
+const sum = (c: HTMLElement) => c.querySelector(".sp-obj");
+const meta = (c: HTMLElement) => c.querySelector(".sp-read");
 const body = (c: HTMLElement) => c.querySelector(".tv-body");
 
 describe("checkpoint / rewind 卡片", () => {
@@ -191,7 +191,7 @@ describe("tts 卡片", () => {
 		);
 		expect(container.querySelector(".tv-card--error")).not.toBeNull();
 		expect(body(container)).toHaveTextContent("No available speech model");
-		expect(meta(container)).toBeEmptyDOMElement();
+		expect(container.querySelector(".sp-num:not(:empty)")).toBeNull();
 	});
 
 	it("本地后端把 .mp3 改写为 .wav：摘要给实际路径，输入段标请求路径，输出段标改存与替换说明", () => {

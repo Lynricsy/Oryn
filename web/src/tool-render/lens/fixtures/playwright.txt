@@ -1,0 +1,45 @@
+Running 4 tests using 1 worker
+
+  ✓    2 [webkit-desktop] › e2e/regress/artifact-pick.e2e.ts:111:2 › 对面改了内容，新页面还没加载完就连点第 2、第 3 条：当场停在第 3 条，加载完也不换回 (17.2s)
+  ✓    1 [webkit-desktop] › e2e/regress/artifact-pick.e2e.ts:111:2 › 自己改的存上了，新页面还没加载完就连点第 2、第 3 条：当场停在第 3 条，加载完也不换回 (17.8s)
+  -    6 [webkit-desktop] › e2e/regress/artifact-pick.e2e.ts:190:1 › 拼音打到一半、页面正在换时点第 3 条：拼音留在第 1 条，第 3 条不沾
+  ✘  188 [webkit-desktop] › e2e/regress/scroll-up.e2e.ts:835:1 › 页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟 (23.4s)
+
+
+  1) [webkit-desktop] › e2e/regress/scroll-up.e2e.ts:835:1 › 页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟 ─────
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 1
+    Received:    30
+
+    Call Log:
+    - Timeout 10000ms exceeded while waiting on the predicate
+
+      884 | 	expect(got.slid, "按着时还在滑").toBeLessThanOrEqual(1);
+      885 | 	expect(got.same, "按下和松开不在同一个东西上").toBe(true);
+    > 886 | 	await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
+          | 	                                       ^
+      887 | });
+      888 |
+      889 | test("快速往上翻过没量过的长行：每一步都接得上，不多走不少走", async ({
+        at /home/runner/work/Oryn/Oryn/web/e2e/regress/scroll-up.e2e.ts:886:41
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/regress/scroll-up.e2e.ts-页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟-webkit-desktop/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/regress/scroll-up.e2e.ts-页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟-webkit-desktop/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/regress/scroll-up.e2e.ts-页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟-webkit-desktop/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/regress/scroll-up.e2e.ts-页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟-webkit-desktop/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    [webkit-desktop] › e2e/regress/scroll-up.e2e.ts:835:1 › 页面正往底下滑时按下鼠标：先停住，松开还在原来的东西上，之后接着跟 ──────
+  1 skipped
+  2 passed (29.7m)

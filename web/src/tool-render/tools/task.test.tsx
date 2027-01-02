@@ -116,7 +116,7 @@ describe("task 卡片的 agent 头像", () => {
 				}}
 			/>,
 		);
-		fireEvent.click(container.querySelector(".tv-head") as HTMLElement);
+		fireEvent.click(container.querySelector(".sp-head") as HTMLElement);
 		// 名册行（data-agent-id）的头像按结果状态；派工单里的头像没有运行状态
 		const stateOf = (id: string) =>
 			container.querySelector(`[data-agent-id="${id}"] [data-state]`);
@@ -180,7 +180,7 @@ describe("task 卡片的进度", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("1/2");
+		expect(container.querySelector(".sp-read")).toHaveTextContent("1/2");
 		const row = container.querySelector('[data-agent-id="B"]');
 		expect(row).toHaveTextContent("读取 hub.go");
 		expect(row).toHaveTextContent("62%");
@@ -228,7 +228,7 @@ describe("task 卡片的进度", () => {
 				defaultOpen
 			/>,
 		);
-		const meta = container.querySelector(".tv-meta");
+		const meta = container.querySelector(".sp-read");
 		expect(meta).toHaveTextContent("1 个完成1 个失败");
 		const ids = [...container.querySelectorAll("[data-agent-id]")].map((el) =>
 			el.getAttribute("data-agent-id"),
@@ -266,7 +266,7 @@ describe("task 卡片的进度", () => {
 				defaultOpen
 			/>,
 		);
-		const meta = container.querySelector(".tv-meta");
+		const meta = container.querySelector(".sp-read");
 		expect(meta).toHaveTextContent("1/2");
 		expect(meta?.querySelector(".tv-meta-ok")).toBeNull();
 		const ids = [...container.querySelectorAll("[data-agent-id]")].map((el) =>
@@ -329,9 +329,11 @@ describe("task 卡片：没开始的与被中断的", () => {
 				}}
 			/>,
 		);
-		expect(container.querySelector(".tv-head")).toHaveTextContent("已中断");
-		expect(container.querySelector(".tv-head")).not.toHaveTextContent("失败");
-		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		expect(container.querySelector(".sp-head")).toHaveTextContent("停下了");
+		expect(container.querySelector(".sp-head")).not.toHaveTextContent("失败");
+		expect(
+			container.querySelector('.tl-tile[data-state="int"]'),
+		).not.toBeNull();
 	});
 });
 
@@ -363,23 +365,21 @@ describe("task 卡片：有成有败、全部失败、数量很多", () => {
 		/>
 	);
 	const statusOf = (el: HTMLElement) =>
-		[...(el.querySelector(".tv-head > .tv-status")?.classList ?? [])].filter(
-			(c) => c.startsWith("tv-status--"),
-		);
+		el.querySelector(".sp-head .tl-tile")?.getAttribute("data-state");
 
 	it("卡头状态：全部成功、部分失败、全部失败各不相同，部分失败写明各几个", () => {
 		const ok = render(batch([0, 0, 0]));
-		expect(statusOf(ok.container)).toEqual(["tv-status--ok"]);
+		expect(statusOf(ok.container)).toBe("ok");
 		// Core 有一个失败就把整次结果标成出错
 		const part = render(batch([0, 0, 1], { isError: true }));
-		expect(statusOf(part.container)).toEqual(["tv-status--part"]);
+		expect(statusOf(part.container)).toBe("part");
 		expect(part.container.querySelector(".tv-card--error")).toBeNull();
-		expect(part.container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(part.container.querySelector(".sp-read")).toHaveTextContent(
 			"2 个完成1 个失败",
 		);
 		const bad = render(batch([1, 1, 1]));
-		expect(statusOf(bad.container)).toEqual(["tv-status--err"]);
-		expect(bad.container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(statusOf(bad.container)).toBe("err");
+		expect(bad.container.querySelector(".sp-num")).toHaveTextContent(
 			/^3 个失败$/,
 		);
 	});
@@ -450,8 +450,8 @@ describe("task 卡片跟着后台任务的帧走", () => {
 				args={{ name: "A", agent: "scout", task: "a" }}
 			/>,
 		);
-		fireEvent.click(container.querySelector(".tv-head") as Element);
-		const meta = container.querySelector(".tv-meta");
+		fireEvent.click(container.querySelector(".sp-head") as Element);
+		const meta = container.querySelector(".sp-read");
 		expect(meta).toHaveTextContent("1/1");
 		expect(meta?.querySelector(".tv-meta-ok")).not.toBeNull();
 		expect(container).not.toHaveTextContent("排队中");
@@ -467,8 +467,8 @@ describe("task 卡片跟着后台任务的帧走", () => {
 				args={{ name: "A", agent: "scout", task: "a" }}
 			/>,
 		);
-		fireEvent.click(container.querySelector(".tv-head") as Element);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent("0/1");
+		fireEvent.click(container.querySelector(".sp-head") as Element);
+		expect(container.querySelector(".sp-read")).toHaveTextContent("0/1");
 		expect(container).toHaveTextContent("排队中");
 	});
 });

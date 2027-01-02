@@ -4,10 +4,11 @@
  * 图片是缩略图，网址正文按 Markdown 渲染，录音的转写是带时间的逐句文字。头部读数是读到的行数（只读了一段时写 `12 / 340 行`）、
  * 冲突数与截断。结果形状见 oryn-core `tui/src/tools/read.ts`（`ReadToolDetails`）。
  */
-import { type ReactNode, useContext, useState } from "react";
+import { Fragment, type ReactNode, useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileTypeIcon } from "../../components/ui/FileTypeIcon";
 import { formatBytes } from "../../lib/format";
+import { ShowAllLines } from "../all-lines";
 import { hasResultMedia, ResultMedia } from "../media";
 import {
 	CodeLines,
@@ -21,7 +22,6 @@ import {
 	Output,
 	PathText,
 	ResultImages,
-	ShowAllLines,
 	SiteMark,
 } from "../parts";
 import type { ToolRenderer, ToolRenderProps, ToolResultLike } from "../types";
@@ -539,36 +539,16 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	const transcript = info.multiple ? null : parseTranscript(sel, text);
 	// 转写里的 `[…]` 不是续读提示
 	const split = splitReadText(transcript ? "" : text);
-	const suffixNote =
-		info.suffixFrom && info.suffixTo
-			? t("toolRender.read.suffix", {
-					from: info.suffixFrom,
-					to: info.suffixTo,
-				})
-			: null;
-	// 按后缀纠正路径的提示已由上面的说明替代
-	const notes = split.notes.filter(
-		(n) => !(suffixNote && n.startsWith("Path '")),
-	);
-	const truncNotes = notes.filter((n) => /^Showing |truncated|elided/i.test(n));
-	const infoNotes = notes.filter((n) => !truncNotes.includes(n));
 
 	let body: ReactNode;
 	if (transcript) {
 		body = <TranscriptBody transcript={transcript} />;
 	} else if (resultImagesOf(result).length > 0 || hasResultMedia(result)) {
-		// `Read image file [image/png]` 只留类型，其后的尺寸等说明照录；音视频的说明行（`Video: …`、
-		// `Attached for native video_read …`）照录成一行，写给模型的转写用法不显示
-		const caption = text
-			.split("\n")
-			.map((l) => l.trim().replace(/^Read (?:image|SVG) file \[(.+?)\]/, "$1"))
-			.filter((l) => l && !l.startsWith("For timestamped speech only, "))
-			.join(" · ");
 		body = (
 			<>
 				<ResultImages result={result} />
 				<ResultMedia result={result} path={info.resolvedPath} host={host} />
-				{caption && <div className="tv-read-caption">{caption}</div>}
+				<ReadCaption results={[result]} />
 			</>
 		);
 	} else if (info.kind === "url" || /^URL: /.test(text)) {
@@ -594,12 +574,67 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 			/>
 		);
 	}
+	// 网页的地址在正文上面那一条里
+	const told = info.kind === "url" && path === info.url;
 	return (
 		<>
-			{head}
-			{suffixNote && <FootNotes notes={[suffixNote]} />}
+			{!told && head}
+			<Corrected info={info} />
 			{body}
-			<FootNotes notes={infoNotes} />
+			<ReadRemarks split={split} info={info} />
+		</>
+	);
+}
+
+/** 给的路径不全，工具按后缀找到了另一个：说清实际读的是哪个。 */
+function Corrected({ info }: { info: ReadInfo }): ReactNode {
+	const { t } = useTranslation();
+	if (!info.suffixFrom || !info.suffixTo) return null;
+	return (
+		<FootNotes
+			notes={[
+				t("toolRender.read.suffix", {
+					from: info.suffixFrom,
+					to: info.suffixTo,
+				}),
+			]}
+		/>
+	);
+}
+
+/**
+ * 图片、音视频下面那一行：`Read image file [image/png]` 只留类型，其后的尺寸等说明照录；音视频的说明行
+ * （`Video: …`、`Attached for native video_read …`）照录成一行，写给模型的转写用法不显示
+ */
+export function ReadCaption({
+	results,
+}: {
+	results: readonly ToolResultLike[];
+}): ReactNode {
+	const caption = results
+		.flatMap((r) => resultTextOf(r).split("\n"))
+		.map((l) => l.trim().replace(/^Read (?:image|SVG) file \[(.+?)\]/, "$1"))
+		.filter((l) => l && !l.startsWith("For timestamped speech only, "))
+		.join(" · ");
+	return caption ? <div className="tv-read-caption">{caption}</div> : null;
+}
+
+/** 正文之后工具补的话：续读提示、截断、冲突。 */
+function ReadRemarks({
+	split,
+	info,
+}: {
+	split: ReturnType<typeof splitReadText>;
+	info: ReadInfo;
+}): ReactNode {
+	// 按后缀纠正路径的提示已在正文前面说过
+	const notes = split.notes.filter(
+		(n) => !(info.suffixFrom && info.suffixTo && n.startsWith("Path '")),
+	);
+	const truncNotes = notes.filter((n) => /^Showing |truncated|elided/i.test(n));
+	return (
+		<>
+			<FootNotes notes={notes.filter((n) => !truncNotes.includes(n))} />
 			<FootNotes notes={truncNotes} tone="warn" />
 			{split.conflicts && (
 				<div className="tv-read-conflicts">
@@ -610,4 +645,86 @@ function Result({ args, result, running, host }: ToolRenderProps): ReactNode {
 	);
 }
 
+/** 大纸上的同一份说明：合了几次读取就各写各的。 */
+export function ReadNotes({
+	path,
+	results,
+}: {
+	path: string;
+	results: readonly ToolResultLike[];
+}): ReactNode {
+	const infos = results.map((r) => ({
+		split: splitReadText(resultTextOf(r)),
+		info: readInfo(r),
+	}));
+	const main = infos.find(({ info }) => info.fileSize !== null) ?? infos[0];
+	return (
+		<>
+			{main && (
+				<div className="rs-about">
+					<HeadAside lang={languageFromPath(path)} info={main.info} />
+				</div>
+			)}
+			{infos.map((x, i) => (
+				<Fragment key={i}>
+					<Corrected info={x.info} />
+					<ReadRemarks {...x} />
+				</Fragment>
+			))}
+		</>
+	);
+}
+
 export const readRenderer: ToolRenderer = { Summary, Meta, Result };
+
+/** 一次读取落在纸片上的内容。`rows` 是读到的行；`plain` 为假时交给原来的展开内容画。 */
+export interface ReadPaper {
+	path: string;
+	rows: CodeRow[];
+	totalLines: number | null;
+	images: ReturnType<typeof resultImagesOf>;
+	error: string | null;
+	plain: boolean;
+	/** 是录音、录像的转写，不是文件本身 */
+	transcript: boolean;
+	folder: boolean;
+	/** 只要了其中一段 */
+	partial: boolean;
+	conflicts: number;
+	truncated: boolean;
+}
+export function readPaper(
+	args: unknown,
+	result: ToolResultLike | undefined,
+): ReadPaper {
+	const a = readArgs(isRecord(args) ? args : {});
+	const info = readInfo(result);
+	const text = result ? resultTextOf(result) : "";
+	const images = resultImagesOf(result);
+	const path = info.resolvedPath ?? a.path;
+	const transcript = parseTranscript(a.sel, text) !== null;
+	const plain =
+		!isMediaPath(path) &&
+		!info.multiple &&
+		!info.isDirectory &&
+		info.url === null &&
+		!/^[a-z]+:\/\//.test(a.path) &&
+		!transcript;
+	const rows =
+		!result || result.isError || images.length > 0
+			? []
+			: readRows(isRecord(args) ? args : {}, result, info);
+	return {
+		path,
+		rows,
+		totalLines: info.totalLines,
+		images,
+		error: result?.isError ? text : null,
+		plain,
+		transcript,
+		folder: info.isDirectory,
+		partial: a.sel !== null && a.sel !== "raw",
+		conflicts: info.conflictCount,
+		truncated: info.truncated,
+	};
+}

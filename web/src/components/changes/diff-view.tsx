@@ -11,9 +11,10 @@ export const DIFF_SPLIT_MIN_WIDTH = 560;
 
 function read(): boolean {
 	try {
-		return localStorage.getItem(DIFF_SPLIT_KEY) === "1";
+		// 没选过时并排：窄处由各处自己退回单栏
+		return localStorage.getItem(DIFF_SPLIT_KEY) !== "0";
 	} catch {
-		return false;
+		return true;
 	}
 }
 
@@ -21,8 +22,7 @@ const store = createStore<{ split: boolean }>(() => ({ split: read() }));
 
 export function setDiffSplit(split: boolean): void {
 	try {
-		if (split) localStorage.setItem(DIFF_SPLIT_KEY, "1");
-		else localStorage.removeItem(DIFF_SPLIT_KEY);
+		localStorage.setItem(DIFF_SPLIT_KEY, split ? "1" : "0");
 	} catch {
 		// 不可写时只在本次会话有效
 	}
