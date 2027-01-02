@@ -29,14 +29,16 @@ export function ProjectCreateDialog({
 		onClose();
 	};
 	return (
-		<Dialog open onClose={close} title={t("projects.new")}>
-			<ProjectCreateForm
-				inDialog
-				onSaved={(p) => {
-					if (live.current) onCreated(p);
-				}}
-				onCancel={close}
-			/>
-		</Dialog>
+		<ProjectCreateForm
+			frame={(form, footer) => (
+				<Dialog open onClose={close} title={t("projects.new")} footer={footer}>
+					{form}
+				</Dialog>
+			)}
+			onSaved={(p) => {
+				if (live.current) onCreated(p);
+			}}
+			onCancel={close}
+		/>
 	);
 }

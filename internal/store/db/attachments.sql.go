@@ -182,6 +182,35 @@ func (q *Queries) ListAttachmentsByThread(ctx context.Context, threadID *string)
 	return items, nil
 }
 
+const listAttachmentsInForks = `-- name: ListAttachmentsInForks :many
+SELECT DISTINCT a.id FROM attachments AS a JOIN attachment_grants AS g ON g.attachment_id = a.id
+WHERE a.thread_id = CAST(?1 AS TEXT)
+`
+
+// Attachments of a thread that its forks (archived ones too) still use: they lose them when it goes.
+func (q *Queries) ListAttachmentsInForks(ctx context.Context, threadID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAttachmentsInForks, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadAttachmentsBySum = `-- name: ListThreadAttachmentsBySum :many
 SELECT a.id FROM attachments AS a
 WHERE a.sha256 = ?1 AND (a.thread_id = CAST(?2 AS TEXT)

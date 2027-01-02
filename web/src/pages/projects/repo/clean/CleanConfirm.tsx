@@ -59,6 +59,7 @@ export function CleanConfirm({
 			open={open}
 			onClose={pending ? undefined : onClose}
 			title={t("projectRepo.clean.confirm.title", { count })}
+			confirm
 			wrapTitle
 			footer={
 				<>
