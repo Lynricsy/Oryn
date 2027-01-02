@@ -174,3 +174,55 @@
 .tv-lens-change--unmerged {
 	color: var(--tv-err);
 }
+
+/* 手机：一个包一行，用时固定在右边 */
+@media (max-width: 640px) {
+	.tv-lens-pkg {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+
+	.tv-lens-pkg > .tv-lens-faint {
+		max-width: 30vw;
+		overflow: hidden;
+		text-align: end;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.tv-lens-pkg:not([data-full]) > .tv-lens-name {
+		display: flex;
+		white-space: nowrap;
+	}
+
+	.tv-lens-pkg:not([data-full]) > .tv-lens-name:has(> .tv-lens-stem)::before {
+		content: "…/";
+		color: var(--tv-faint);
+	}
+
+	.tv-lens-pkg:not([data-full]) .tv-lens-stem {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.tv-lens-pkg:not([data-full]) .tv-lens-dir {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.tv-lens-pkg:not([data-full]) .tv-lens-leaf {
+		flex: 0 0 auto;
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.tv-lens-pkg[data-full] > .tv-lens-name {
+		overflow-wrap: anywhere;
+	}
+}

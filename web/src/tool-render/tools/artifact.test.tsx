@@ -82,9 +82,7 @@ describe("artifact 工具渲染器", () => {
 				result={result(card("read_artifact"))}
 			/>,
 		);
-		expect(document.body).toHaveTextContent(
-			`${i18n.t("artifacts.tool.names.read_artifact")} 本周习惯打卡`,
-		);
+		expect(document.body).toHaveTextContent("读作品本周习惯打卡");
 		unmount();
 		render(
 			<ToolView

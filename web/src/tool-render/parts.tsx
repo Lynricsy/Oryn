@@ -2,9 +2,9 @@
  * Shared UI primitives for tool renderers. Every renderer composes these
  * instead of inventing new CSS — see tool-render.css for the `tv-` classes.
  */
+
 import {
 	type CSSProperties,
-	createContext,
 	Fragment,
 	isValidElement,
 	type ReactNode,
@@ -16,6 +16,14 @@ import {
 	useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { setDiffSplit, useDiffSplit } from "../components/changes/diff-view";
+import type { PatchLine } from "../components/changes/FileDiff";
+import { changePairs, displayRows } from "../components/changes/patch-layout";
+import {
+	WORD_DIFF_BATCH_CELLS,
+	wordDiff,
+} from "../components/changes/word-diff";
+import { useWidthAtLeast } from "../components/files/hooks";
 import { Markdown } from "../components/markdown/Markdown";
 import { ChatImage } from "../components/ui/ChatImage";
 import { FileTypeIcon } from "../components/ui/FileTypeIcon";
@@ -30,7 +38,11 @@ import {
 	useLanguagesReady,
 } from "../lib/highlight";
 import { elapsedSince } from "../lib/server-clock";
+import { escapeHtml } from "../lib/shell-layout";
 import { imageRefOf, useImageSources } from "../lib/svg-image";
+import { FirstRows, PaintLines, ShowAllLines } from "./all-lines";
+import { LogLines } from "./LogLines";
+import { TightDiff } from "./step-context";
 import type { ToolRenderHost, ToolResultImage, ToolResultLike } from "./types";
 import {
 	formatElapsed,
@@ -217,8 +229,8 @@ export interface OutputProps {
 	lang?: string | null;
 	/** Render in error color. */
 	error?: boolean;
-	/** "code": horizontal scroll, inset bg. "plain": soft-wrapped. */
-	variant?: "code" | "plain";
+	/** "code": horizontal scroll, inset bg. "log": same, JSON laid out first. "plain": soft-wrapped. */
+	variant?: "code" | "plain" | "log";
 	/** Uppercase mini-title above the block. */
 	title?: string;
 	/** Drop the inset background (inline in flow). */
@@ -270,14 +282,23 @@ export function Output({
 	bare,
 }: OutputProps): ReactNode {
 	const [expanded, setExpanded] = useState(false);
+	const all = useContext(ShowAllLines);
+	const paint = useContext(PaintLines);
+	// 一整行的 JSON 横着滚也读不了：排好版再露
+	const json = useMemo(
+		() => (variant === "log" && !error ? jsonText(text) : null),
+		[variant, error, text],
+	);
+	// 没成的留着命令自带的颜色，由 LogLines 去画
 	const clean = useMemo(
-		() => replaceTabs(stripAnsi(text)).replace(/\n+$/, ""),
-		[text],
+		() =>
+			replaceTabs(json ?? (error ? text : stripAnsi(text))).replace(/\n+$/, ""),
+		[text, error, json],
 	);
 	const lines = useMemo(() => clean.split("\n"), [clean]);
 	const head = error ? ERROR_HEAD_LINES : maxLines;
 	const kept = error ? head + maxLines : maxLines;
-	const collapsible = lines.length > kept + 1;
+	const collapsible = !all && lines.length > kept + 1;
 	const folded = collapsible && !expanded;
 	const count = folded ? head : lines.length;
 	const shown = useMemo(
@@ -285,11 +306,25 @@ export function Output({
 		[count, lines, clean],
 	);
 	// 语法高亮具有因果性（前 N 行只依赖前 N 行，不依赖后续行）：折叠时仅高亮可见前 N 行，展开再高亮全文，着色完全一致
-	const highlighted = useHighlightedLines(shown, error ? null : lang);
-	const html = useMemo(
-		() => (highlighted ? highlighted.join("\n") : null),
-		[highlighted],
+	const colored = Math.min(count, paint);
+	const highlighted = useHighlightedLines(
+		useMemo(
+			() => (colored === count ? shown : lines.slice(0, colored).join("\n")),
+			[colored, count, shown, lines],
+		),
+		error ? null : json ? "json" : lang,
 	);
+	const html = useMemo(
+		() =>
+			highlighted
+				? highlighted.join("\n") +
+					(colored < count
+						? `\n${escapeHtml(lines.slice(colored, count).join("\n"))}`
+						: "")
+				: null,
+		[highlighted, colored, count, lines],
+	);
+	const long = count > CHUNK * 3;
 	const scrollRef = useOverflowX<HTMLPreElement>(html ?? shown);
 	const classes = ["tv-pre", "tv-scroll-x"];
 	if (variant === "plain") classes.push("tv-pre--wrap");
@@ -308,7 +343,16 @@ export function Output({
 			data-expanded={collapsible && expanded ? "" : undefined}
 		>
 			{title && <div className="tv-out-title">{title}</div>}
-			{html !== null ? (
+			{long ? (
+				<pre ref={scrollRef} className={classes.join(" ")}>
+					<Chunks
+						lines={lines}
+						html={highlighted}
+						log={error === true}
+						wrap={variant === "plain"}
+					/>
+				</pre>
+			) : html !== null ? (
 				<pre
 					ref={scrollRef}
 					className={classes.join(" ")}
@@ -316,17 +360,102 @@ export function Output({
 				/>
 			) : (
 				<pre ref={scrollRef} className={classes.join(" ")}>
-					{shown}
+					{error ? <LogLines text={shown} /> : shown}
 				</pre>
 			)}
 			{toggle}
 			{folded && error && (
 				<pre className={classes.join(" ")}>
-					{lines.slice(-maxLines).join("\n")}
+					<LogLines text={lines.slice(-maxLines).join("\n")} />
 				</pre>
 			)}
 		</div>
 	);
+}
+
+/** 几千行的内容按这么多行一块：看不见的块不排版、不绘制。 */
+const CHUNK = 50;
+
+/** 一行大约占几格：全角算两格。跳过不画的块也要撑到最长行那么宽，横向滚动条才是对的。 */
+const WIDE =
+	/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
+const colsOf = (lines: readonly string[]): number => {
+	let most = 0;
+	for (const l of lines)
+		if (l.length * 2 > most)
+			most = Math.max(most, l.length + (l.match(WIDE)?.length ?? 0));
+	return most;
+};
+
+const chunkStyle = (rows: number, cols: number | null): CSSProperties =>
+	({
+		"--rows": rows,
+		...(cols !== null && { minWidth: `${cols}ch` }),
+	}) as CSSProperties;
+
+/** 分块画一段长文字。 */
+function Chunks({
+	lines,
+	html,
+	log,
+	wrap,
+}: {
+	lines: readonly string[];
+	html: readonly string[] | null;
+	log: boolean;
+	wrap: boolean;
+}): ReactNode {
+	const cols = useMemo(() => (wrap ? null : colsOf(lines)), [wrap, lines]);
+	const out: ReactNode[] = [];
+	for (let at = 0; at < lines.length; at += CHUNK) {
+		const part = lines.slice(at, at + CHUNK);
+		const style = chunkStyle(part.length, cols);
+		const text = part.join("\n");
+		// 上色只算了开头一段时，剩下的照原文画
+		const painted = html?.slice(at, at + CHUNK);
+		out.push(
+			painted && painted.length === part.length ? (
+				<span
+					key={at}
+					className="tv-chunk"
+					style={style}
+					dangerouslySetInnerHTML={{ __html: painted.join("\n") }}
+				/>
+			) : (
+				<span key={at} className="tv-chunk" style={style}>
+					{log ? <LogLines text={text} /> : text}
+				</span>
+			),
+		);
+	}
+	return out;
+}
+
+/** 一行行的代码：几千行时分块画，平时照原样。 */
+function chunked(
+	rows: readonly CodeRow[],
+	/** 先只画两头各这么多行，见 `FirstRows` */
+	first: number,
+	draw: (row: CodeRow, i: number) => ReactNode,
+): ReactNode {
+	if (rows.length <= CHUNK * 2) return rows.map(draw);
+	const cols = colsOf(rows.map((r) => r.text)) + 10;
+	const out: ReactNode[] = [];
+	for (let at = 0; at < rows.length; at += CHUNK) {
+		const part = rows.slice(at, at + CHUNK);
+		const style = chunkStyle(part.length, cols);
+		const now = at < first || at + CHUNK > rows.length - first;
+		out.push(
+			<div
+				key={at}
+				className="tv-chunk"
+				style={now ? style : { ...style, height: `${part.length}lh` }}
+			>
+				{now && part.map((r, k) => draw(r, at + k))}
+			</div>,
+		);
+	}
+	return out;
 }
 
 /** Source-code block: inset background, no soft wrap, optional title chip. */
@@ -368,8 +497,14 @@ export function CommandLine({
 	prompt?: string;
 }): ReactNode {
 	const html = useHighlighted(command, "bash");
+	// 带整段正文的照原样一行一行，放不下横着滚；别的命令折行
+	const whole = /<<-?\s*['"]?\w/.test(command);
+	const ref = useOverflowX<HTMLDivElement>(command);
 	return (
-		<div className="tv-cmd">
+		<div
+			ref={ref}
+			className={whole ? "tv-cmd tv-cmd--whole tv-scroll-x" : "tv-cmd"}
+		>
 			<span className="tv-cmd-prompt">{prompt}</span>
 			<span className="tv-cmd-text">
 				{prefix && <span className="tv-cmd-env">{`${prefix} `}</span>}
@@ -397,7 +532,7 @@ export function ResultText({
 	result: ToolResultLike | undefined;
 	maxLines?: number;
 	lang?: string | null;
-	variant?: "code" | "plain";
+	variant?: "code" | "plain" | "log";
 	title?: string;
 }): ReactNode {
 	const text = resultTextOf(result).trim();
@@ -419,10 +554,32 @@ export function jsonText(text: string): string | null {
 	const trimmed = text.trim();
 	if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
 	try {
-		return JSON.stringify(JSON.parse(trimmed), null, 2);
+		JSON.parse(trimmed);
 	} catch {
 		return null;
 	}
+	return layJson(trimmed);
+}
+
+/** 合法的 JSON 排成多行：只动空白，数字、转义、重复的键都照原文（`JSON.parse` 再写回去会改掉大整数）。 */
+function layJson(src: string): string {
+	const out: string[] = [];
+	let depth = 0;
+	const line = () => `\n${"  ".repeat(depth)}`;
+	const tokens = src.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g) ?? [];
+	tokens.forEach((tok, i) => {
+		if (tok === "{" || tok === "[") {
+			depth++;
+			const next = tokens[i + 1];
+			out.push(tok, next === "}" || next === "]" ? "" : line());
+		} else if (tok === "}" || tok === "]") {
+			depth--;
+			const prev = tokens[i - 1];
+			out.push(prev === "{" || prev === "[" ? tok : line() + tok);
+		} else if (tok === ",") out.push(tok, line());
+		else out.push(tok === ":" ? ": " : tok);
+	});
+	return out.join("");
 }
 
 /** 结果文本：JSON 时格式化并按 JSON 高亮，否则原样（出错时按错误样式）。宿主工具与 artifact 工具共用。 */
@@ -451,6 +608,24 @@ export function ResultImages({
 function markTall(img: HTMLImageElement): void {
 	const { naturalWidth: w, naturalHeight: h } = img;
 	img.toggleAttribute("data-tall", h > 320 && w * 2 < h);
+}
+
+/** 一行里的小图，只看个大概，不能点。图片可能是站内、分享页的引用，地址和大图一样解析。 */
+export function Shots({
+	images,
+}: {
+	images: readonly ToolResultImage[];
+}): ReactNode {
+	const assets = useAssetUrls();
+	const sources = useImageSources(
+		images.map((img) => imageRefOf(img, assets.blob)),
+	);
+	return sources.map(
+		(src, i) =>
+			src && (
+				<img key={i} className="ro-shot" src={src} alt="" loading="lazy" />
+			),
+	);
 }
 
 /** 一组图片，点开进看图器；`thumbs` 为真时是一行小图，横向滚动。 */
@@ -796,6 +971,7 @@ export function MarkdownBlock({
 	/** 见 `CardMarkdown`。 */
 	html?: boolean;
 }): ReactNode {
+	const all = useContext(ShowAllLines);
 	const { t } = useTranslation();
 	const innerRef = useRef<HTMLDivElement>(null);
 	const [tall, setTall] = useState(false);
@@ -804,13 +980,13 @@ export function MarkdownBlock({
 		const el = innerRef.current;
 		if (!el) return;
 		// 多出不到一行半就直接放全，免得为一两行给一个按钮
-		const update = () => setTall(el.scrollHeight > maxHeight + 36);
+		const update = () => setTall(!all && el.scrollHeight > maxHeight + 36);
 		update();
 		if (typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(update);
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [maxHeight]);
+	}, [maxHeight, all]);
 	const clamped = tall && !expanded;
 	return (
 		<div className="tv-mdblock">
@@ -1254,6 +1430,8 @@ export interface CodeRow {
 	no?: number | null;
 	text: string;
 	count?: number;
+	/** 省略的这几行手头就有，点一下能补回来。 */
+	more?: boolean;
 	/** 弱化显示（read 在所选范围外补的上下文行）。 */
 	dim?: boolean;
 }
@@ -1387,9 +1565,6 @@ function useHitMarks(
 	}, [ref, source, flags, key]);
 }
 
-/** 不折起长代码：审批卡自己管「看全文」，里面不能再藏一段。 */
-export const ShowAllLines = createContext(false);
-
 /**
  * 带行号栏的代码：读文件、写入内容、搜索命中、diff 共用。行号栏不可选中（复制只得代码），
  * 有增删行时多一列 `+` / `−` 标记；`hitRe` 在命中行里标出匹配片段。
@@ -1400,8 +1575,11 @@ export function CodeLines({
 	maxLines = 14,
 	signs,
 	hitRe,
+	onMore,
 }: {
 	rows: readonly CodeRow[];
+	/** 点了能补回来的省略行。 */
+	onMore?: () => void;
 	lang?: string | null;
 	maxLines?: number;
 	/** 是否画增删标记列；缺省时有增删行才画。 */
@@ -1418,11 +1596,17 @@ export function CodeLines({
 		[collapsible, expanded, rows, maxLines],
 	);
 	// 仅高亮当前可见行（折叠时只高亮前 maxLines 行），展开后高亮全文；同时稳定 useOverflowX 依赖避免重复重建 ResizeObserver
+	const paint = useContext(PaintLines);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
-	const html = useMemo(() => highlightRows(shown, lang), [shown, lang, ready]);
+	const html = useMemo(
+		() =>
+			highlightRows(paint < shown.length ? shown.slice(0, paint) : shown, lang),
+		[shown, lang, ready, paint],
+	);
 	const overflowKey = `${shown.length}:${expanded ? 1 : 0}:${ready}`;
 	const ref = useOverflowX<HTMLDivElement>(overflowKey);
-	useHitMarks(ref, hitRe, `${shown.length}:${ready}`);
+	const first = useContext(FirstRows);
+	useHitMarks(ref, hitRe, `${shown.length}:${ready}:${first}`);
 	const withSigns =
 		signs ?? rows.some((r) => r.kind === "add" || r.kind === "del");
 	// 没有一行带行号时不画行号栏（模式、补丁正文这类片段）
@@ -1437,7 +1621,7 @@ export function CodeLines({
 				className={`tv-cl tv-scroll-x${withSigns ? " tv-cl--signs" : ""}${width === 0 ? " tv-cl--nonum" : ""}`}
 				style={{ "--tv-cl-w": `${width}ch` } as CSSProperties}
 			>
-				{shown.map((row, i) => {
+				{chunked(shown, first, (row, i) => {
 					const code = html[i];
 					return (
 						<div
@@ -1459,6 +1643,14 @@ export function CodeLines({
 									className="tv-cl-code"
 									dangerouslySetInnerHTML={{ __html: code || " " }}
 								/>
+							) : row.more && onMore ? (
+								<button
+									type="button"
+									className="tv-cl-code tv-cl-more"
+									onClick={onMore}
+								>
+									{t("toolRender.files.gap", { count: row.count })}
+								</button>
 							) : (
 								<span className="tv-cl-code">
 									{row.kind === "gap"
@@ -1585,7 +1777,295 @@ export function DiffBlock({
 	maxLines?: number;
 }): ReactNode {
 	const rows = useMemo(() => parseDiff(diff), [diff]);
-	return <CodeLines rows={rows} lang={lang} maxLines={maxLines} signs />;
+	const tight = useContext(TightDiff);
+	const [all, setAll] = useState(false);
+	const shown = useMemo(
+		() => (tight && !all ? tightRows(rows) : rows),
+		[tight, all, rows],
+	);
+	const host = useRef<HTMLDivElement>(null);
+	const wide = useWidthAtLeast(host, SPLIT_MIN, SPLIT_MIN);
+	const prefer = useDiffSplit();
+	// 只有新增或只有删除时，另一半是空的：照旧单栏
+	const both =
+		rows.some((r) => r.kind === "add") && rows.some((r) => r.kind === "del");
+	const more = () => setAll(true);
+	return (
+		<div ref={host} className="df-host">
+			{both && wide && <SplitToggle />}
+			{both && wide && prefer ? (
+				<SplitLines
+					rows={shown}
+					lang={lang}
+					maxLines={maxLines}
+					onMore={more}
+				/>
+			) : (
+				<CodeLines
+					rows={shown}
+					lang={lang}
+					maxLines={maxLines}
+					signs
+					onMore={more}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** 两边各放得下四十来个字才并排。 */
+const SPLIT_MIN = 560;
+
+function SplitToggle(): ReactNode {
+	const { t } = useTranslation();
+	const on = useDiffSplit();
+	const label = t(on ? "toolRender.step.unified" : "toolRender.step.split");
+	return (
+		<button
+			type="button"
+			className="df-toggle"
+			aria-pressed={on}
+			aria-label={label}
+			title={label}
+			onClick={() => setDiffSplit(!on)}
+		>
+			<Icon name="columns" size={14} />
+		</button>
+	);
+}
+
+/** 代码里改动的字符区间用 CSS 自定义高亮标出：不拆开语法高亮的 span。 */
+function wordHighlight(name: string): Highlight | null {
+	if (
+		typeof Highlight === "undefined" ||
+		typeof CSS === "undefined" ||
+		!("highlights" in CSS)
+	)
+		return null;
+	let hl = CSS.highlights.get(name);
+	if (!hl) {
+		hl = new Highlight();
+		CSS.highlights.set(name, hl);
+	}
+	return hl;
+}
+
+/** 左旧右新。同一处改动逐行对齐，少的一边留空；长行在自己那一栏里折行；行内改了哪几个字另外标亮。 */
+function SplitLines({
+	rows,
+	lang,
+	maxLines,
+	onMore,
+}: {
+	rows: readonly CodeRow[];
+	lang?: string | null | undefined;
+	maxLines: number;
+	onMore: () => void;
+}): ReactNode {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const ready = useLanguagesReady([lang]);
+	const lines = useMemo<PatchLine[]>(() => {
+		let shift = 0;
+		return rows.map((r) => {
+			const no = r.no ?? undefined;
+			if (r.kind === "add") shift++;
+			if (r.kind === "del") shift--;
+			return r.kind === "add"
+				? { kind: "add", new: no }
+				: r.kind === "del"
+					? { kind: "del", old: no }
+					: r.kind === "ctx"
+						? {
+								kind: "context",
+								new: no,
+								old: no === undefined ? undefined : no - shift,
+							}
+						: { kind: "hunk" };
+		}) as PatchLine[];
+	}, [rows]);
+	const laid = useMemo(() => displayRows(lines, true), [lines]);
+	const paint = useContext(PaintLines);
+	const all = useContext(ShowAllLines);
+	const over = !all && laid.length > maxLines + 1;
+	const shown = over && !expanded ? laid.slice(0, maxLines) : laid;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ready 用于在语言加载后重算
+	const html = useMemo(
+		() =>
+			highlightRows(paint < rows.length ? rows.slice(0, paint) : rows, lang),
+		[rows, lang, ready, paint],
+	);
+	const width = Math.max(
+		2,
+		...rows.map((r) => (r.no == null ? 0 : String(r.no).length)),
+	);
+	const ref = useRef<HTMLDivElement>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 画出来的行变了就要重新标
+	useEffect(() => {
+		const root = ref.current;
+		const marks = {
+			del: wordHighlight("tv-word-del"),
+			add: wordHighlight("tv-word-add"),
+		};
+		if (!root || !marks.del || !marks.add) return;
+		const made: [Highlight, Range][] = [];
+		const budget = { left: WORD_DIFF_BATCH_CELLS, deferred: false };
+		for (const [d, a] of changePairs(lines)) {
+			if (lines[d]?.kind !== "del") continue;
+			const diff = wordDiff(rows[d]?.text ?? "", rows[a]?.text ?? "", budget);
+			if (!diff) continue;
+			for (const [i, side] of [
+				[d, "del"],
+				[a, "add"],
+			] as const) {
+				const el = root.querySelector(`[data-i="${i}"] .df-code`);
+				const hl = marks[side];
+				if (!el || !hl) continue;
+				const nodes: Text[] = [];
+				const starts: number[] = [];
+				let at = 0;
+				const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+				for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+					nodes.push(n as Text);
+					starts.push(at);
+					at += n.nodeValue?.length ?? 0;
+				}
+				for (const [from, to] of diff[side]) {
+					const x = locateText(nodes, starts, from);
+					const y = locateText(nodes, starts, to);
+					if (!x || !y) continue;
+					const range = document.createRange();
+					range.setStart(x[0], Math.min(x[1], x[0].length));
+					range.setEnd(y[0], Math.min(y[1], y[0].length));
+					hl.add(range);
+					made.push([hl, range]);
+				}
+			}
+		}
+		return () => {
+			for (const [hl, r] of made) hl.delete(r);
+		};
+	}, [lines, rows, html, shown.length]);
+	const cell = (i: number | null, side: "old" | "new") => {
+		if (i === null) return <div className="df-cell" data-void="" />;
+		const row = rows[i];
+		const code = html[i];
+		const no = side === "old" ? lines[i]?.old : lines[i]?.new;
+		return (
+			<div
+				className="df-cell"
+				data-i={i}
+				data-kind={row?.kind}
+				data-side={side}
+			>
+				<span className="df-no">{no ?? ""}</span>
+				{code != null ? (
+					<span
+						className="df-code"
+						dangerouslySetInnerHTML={{ __html: code || " " }}
+					/>
+				) : (
+					<span className="df-code">{row?.text || " "}</span>
+				)}
+			</div>
+		);
+	};
+	return (
+		<div className="tv-out">
+			<div
+				ref={ref}
+				className="df-split"
+				style={{ "--df-w": `${width}ch` } as CSSProperties}
+				// 从一侧开始拖选时，另一侧不进选区
+				onPointerDown={(e) => {
+					const side = (e.target as Element)
+						.closest("[data-side]")
+						?.getAttribute("data-side");
+					if (side) e.currentTarget.dataset.pick = side;
+					else delete e.currentTarget.dataset.pick;
+				}}
+			>
+				{shown.map((r, k) => {
+					if (r.kind === "pair")
+						return (
+							<div className="df-pair" key={k}>
+								{cell(r.left, "old")}
+								{cell(r.right, "new")}
+							</div>
+						);
+					if (r.kind !== "line") return null;
+					const row = rows[r.row];
+					const text =
+						row?.kind === "gap"
+							? row.count
+								? t("toolRender.files.gap", { count: row.count })
+								: "⋯"
+							: row?.text;
+					return (
+						<div className="df-wide" key={k}>
+							{row?.more ? (
+								<button type="button" className="tv-cl-more" onClick={onMore}>
+									{text}
+								</button>
+							) : (
+								text
+							)}
+						</div>
+					);
+				})}
+			</div>
+			{over && (
+				<ExpandToggle
+					expanded={expanded}
+					hidden={laid.length - maxLines}
+					onToggle={() => setExpanded((v) => !v)}
+				/>
+			)}
+		</div>
+	);
+}
+
+/**
+ * 每处改动上下各留一行，再远的收成一行「省略 N 行」。开头结尾的收掉不另占行；
+ * 中间没有省略行时，才在末尾留一行，保证总有地方能点开。
+ */
+export function tightRows(rows: readonly CodeRow[]): CodeRow[] {
+	const near = (i: number) =>
+		[rows[i - 1], rows[i + 1]].some(
+			(r) => r?.kind === "add" || r?.kind === "del",
+		);
+	const out: CodeRow[] = [];
+	let cut = 0;
+	let edge = 0;
+	let inside = false;
+	const flush = () => {
+		if (cut === 0) return;
+		const last = out.at(-1);
+		if (last?.kind === "gap" && last.count)
+			out[out.length - 1] = { ...last, count: last.count + cut, more: true };
+		else out.push({ kind: "gap", text: "", count: cut, more: true });
+		inside = true;
+		cut = 0;
+	};
+	rows.forEach((r, i) => {
+		if (r.kind === "ctx" && !near(i)) {
+			if (out.length === 0) edge++;
+			else cut++;
+			return;
+		}
+		if (r.kind === "gap" && r.count && cut > 0) {
+			out.push({ ...r, count: r.count + cut, more: true });
+			inside = true;
+			cut = 0;
+			return;
+		}
+		flush();
+		out.push(r);
+	});
+	edge += cut;
+	if (edge > 0 && !inside)
+		out.push({ kind: "gap", text: "", count: edge, more: true });
+	return out;
 }
 
 /** 逐文件分组的结果里的一个文件：路径、头部附注（ast_edit 的 `2 replacements`）与它的行。 */
@@ -1733,7 +2213,8 @@ export function GroupedCode({
 }): ReactNode {
 	const [expanded, setExpanded] = useState(false);
 	const total = groups.reduce((n, g) => n + g.rows.length, 0);
-	const collapsible = total > maxRows + 2;
+	const all = useContext(ShowAllLines);
+	const collapsible = !all && total > maxRows + 2;
 	const shown = useMemo(() => {
 		let budget = collapsible && !expanded ? maxRows : Number.POSITIVE_INFINITY;
 		const out: { group: FileGroup; rows: CodeRow[] }[] = [];
@@ -1989,8 +2470,9 @@ export function DiagnosticList({
 		}
 		return { files: order, byFile: grouped, statusByFile: stMap };
 	}, [diags, status]);
+	const all = useContext(ShowAllLines);
 	if (files.length === 0) return null;
-	const collapsible = diags.length > maxRows + 2;
+	const collapsible = !all && diags.length > maxRows + 2;
 	let budget = collapsible && !expanded ? maxRows : Number.POSITIVE_INFINITY;
 	return (
 		<div className="tv-fgroups">

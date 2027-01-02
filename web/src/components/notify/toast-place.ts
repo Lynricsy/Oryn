@@ -6,8 +6,9 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
 import { modalHosts, watchModals } from "../../lib/modal";
 import { keyboardInset } from "../../lib/viewport";
+import { DRAG_ATTR } from "../../lib/window-chrome";
 
-/** `under`：顶上那排按钮的下面。 */
+/** `under`：页头下面。 */
 export type ToastPlace = "top" | "under" | "bottom" | "held";
 type Spot = Exclude<ToastPlace, "held">;
 
@@ -28,6 +29,9 @@ const BLOCKED = 1 / 3;
 const FULL = 0.9;
 /** 和最上面那个控件顶边差这么多以内的算同一排：返回、关闭都在这一排 */
 const HEAD_ROW = 40;
+
+/** 和页头隔开这么多 */
+const GAP = 8;
 
 const area = (b: Box) =>
 	Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
@@ -80,6 +84,28 @@ function look(screen: Box): { controls: Box[]; full: boolean } {
 	};
 }
 
+/**
+ * 页头真实的底边：标题栏连同里面能点的（Bot 的名字胶囊伸出标题栏下沿），只算和通知同一段宽度里的。最上面那一层自己
+ * 没有标题栏时按底下的页面算，开关弹窗时通知不跳。
+ */
+function headBottom({ left, right }: Box): number | undefined {
+	const beside = (b: Box) =>
+		b.bottom > b.top && b.right > left && b.left < right;
+	for (const root of [modalHosts().at(-1), document]) {
+		const ends = [...(root?.querySelectorAll(`[${DRAG_ATTR}=""]`) ?? [])]
+			.filter((bar) => {
+				const box = bar.getBoundingClientRect();
+				return beside(box) && box.top < HEAD_ROW && box.bottom > 0;
+			})
+			.flatMap((bar) => [bar, ...bar.querySelectorAll(CONTROLS)])
+			.map((el) => el.getBoundingClientRect())
+			.filter(beside)
+			.map((box) => box.bottom);
+		if (ends.length > 0) return Math.max(...ends);
+	}
+	return undefined;
+}
+
 /** `layer` 的样式按 `data-at` 定位；`shown` 是此刻有几条（有增减就重新放）。 */
 export function useToastPlace(
 	layer: RefObject<HTMLElement | null>,
@@ -92,6 +118,7 @@ export function useToastPlace(
 		const el = layer.current;
 		if (!any || !el) return setPlace("top");
 		let frame = 0;
+		let headFrame = 0;
 		const boxAt = (at: Spot): Box => {
 			el.dataset.at = at;
 			return el.getBoundingClientRect();
@@ -136,8 +163,20 @@ export function useToastPlace(
 				now === "bottom" ? ["bottom", "top"] : ["top", "bottom"];
 			return spots.find(fits) ?? "held";
 		};
+		const measure = () => {
+			headFrame = 0;
+			const head = headBottom(el.getBoundingClientRect());
+			if (head === undefined) el.style.removeProperty("--under");
+			// 安全区由 `pt-safe` 留，标题栏的底边里已经算过
+			else
+				el.style.setProperty(
+					"--under",
+					`calc(${head + GAP}px - var(--safe-top))`,
+				);
+		};
 		const settle = () => {
 			frame = 0;
+			measure();
 			const to = choose();
 			el.dataset.at = to;
 			setPlace(to);
@@ -150,6 +189,11 @@ export function useToastPlace(
 			if (!(e.target instanceof Element && e.target.closest(CONTROLS))) later();
 		};
 		settle();
+		// 露着的时候换了页，页头高低可能不同
+		const pages = new MutationObserver(() => {
+			headFrame ||= requestAnimationFrame(measure);
+		});
+		pages.observe(document.body, { childList: true, subtree: true });
 		const unwatch = watchModals(later);
 		const view = window.visualViewport;
 		window.addEventListener("resize", later);
@@ -159,6 +203,8 @@ export function useToastPlace(
 		document.addEventListener("transitionend", moved);
 		return () => {
 			cancelAnimationFrame(frame);
+			cancelAnimationFrame(headFrame);
+			pages.disconnect();
 			unwatch();
 			window.removeEventListener("resize", later);
 			view?.removeEventListener("resize", later);

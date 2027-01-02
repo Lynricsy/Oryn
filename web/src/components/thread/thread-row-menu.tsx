@@ -4,6 +4,8 @@
  * 状态一律读传入的线程对象（索引里的摘要），不读线程 store——非当前线程的 store 是空的。
  * 改名 / 标签 / fork 对话框的初值读线程 store，所以打开前先把线程摘要灌进去（与 `patchThread` 的做法相同）。
  */
+
+import type { QueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { lazy, type ReactNode, Suspense } from "react";
 import type { NavigateFunction } from "react-router";
@@ -16,7 +18,6 @@ import { confirmAction } from "../../lib/confirm";
 import { copyWithToast } from "../../lib/context-menu/selection-groups";
 import type { MenuGroup } from "../../lib/context-menu/types";
 import { host } from "../../lib/host";
-import { threadOrbNow } from "../../lib/orb-swap";
 import { openShareSheet } from "../../lib/share-sheet";
 import { snoozeAt } from "../../lib/snooze";
 import { THREAD_COLORS } from "../../lib/thread-color";
@@ -27,6 +28,7 @@ import { getThreadStore } from "../../state/stores";
 import { showToast } from "../../state/toasts";
 import { closeOnCompact } from "../layout/pane-parts";
 import { describeError, type MenuItem } from "../ui/primitives";
+import { confirmDeleteThread } from "./ConfirmArt";
 
 // 线程菜单对话框按需加载，不把 ThreadHeader / Dialogs / ArchiveDialog 拉进冷启动入口
 const ArchiveDialog = lazy(() =>
@@ -105,7 +107,12 @@ function openItems(o: {
 
 export function threadRowGroups(
 	thread: Thread,
-	o: { to: string; navigate: NavigateFunction; t: TFunction },
+	o: {
+		to: string;
+		navigate: NavigateFunction;
+		t: TFunction;
+		queryClient: QueryClient;
+	},
 ): MenuGroup[] {
 	const { t } = o;
 	const id = thread.id;
@@ -230,19 +237,12 @@ export function threadRowGroups(
 					label: t("thread.delete"),
 					onSelect: async () => {
 						if (
-							!(await confirmAction({
-								title: t("thread.deleteConfirm", {
-									title:
-										parseTitleCard(thread.title).text || t("thread.untitled"),
-								}),
-								body: t(
-									threadOrbNow(id)?.missing
-										? "thread.deleteConfirmBodyMissing"
-										: "thread.deleteConfirmBody",
-								),
-								action: t("common.delete"),
-								danger: true,
-							}))
+							!(await confirmDeleteThread(
+								t,
+								o.queryClient,
+								id,
+								parseTitleCard(thread.title).text || t("thread.untitled"),
+							))
 						)
 							return;
 						run(async () => {

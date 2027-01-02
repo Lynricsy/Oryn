@@ -963,6 +963,13 @@ describe("SharePage task 卡片的 agent 头像（M13 R9）", () => {
 				document.querySelector('[data-avatar-of="user"]')?.textContent,
 			).toBe("🐱"),
 		);
+		// 顾问的话一行，点开才有卡片和头像
+		const row = await waitFor(() => {
+			const el = document.querySelector(".tl-note");
+			if (!el) throw new Error("没有顾问那一行");
+			return el;
+		});
+		fireEvent.click(row);
 		const card = await screen.findByTestId("advisor-card");
 		await waitFor(() =>
 			expect(card.querySelector("img")).toHaveAttribute("src", IMAGE),

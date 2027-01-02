@@ -21,6 +21,8 @@ export const MAX_MESSAGE_BYTES = 64 * 1024;
 
 /** 父页面为每个帧生成的通道标识：16 位小写十六进制。 */
 export const CHANNEL_PATTERN = /^[0-9a-f]{16}$/;
+/** `arrived` 发出时页面还不知道通道号，用这个占位；父页面只按来源窗口认它。 */
+export const NO_CHANNEL = "0000000000000000";
 
 // 先缓存，页面脚本之后改写全局的 JSON 不影响协议的编解码
 const stringify = JSON.stringify;
@@ -130,6 +132,8 @@ export interface PageSelection {
 export type ParentMessage = Envelope &
 	(
 		| { kind: "hello" }
+		/** 对 `arrived` 的答复：这次加载是不是换掉了一个看得见的旧页面（普通浏览时）。是的话，画面露出来之前不收点击。 */
+		| { kind: "replaced"; on: boolean }
 		| { kind: "keep-scroll" }
 		| { kind: "restore-scroll"; x: number; y: number }
 		/** 开关选择 / 评论模式；关闭时页面同时清掉悬停与选中。 */
@@ -180,6 +184,8 @@ export type PageMessage = Envelope &
 				version?: number;
 				design?: DesignFrameInfo;
 		  }
+		/** 新文档刚开始执行，还没有通道（`channel` 为 `NO_CHANNEL`）；父页面回 `replaced`。 */
+		| { kind: "arrived" }
 		| { kind: "scroll"; x: number; y: number }
 		| { kind: "blocked"; url: string }
 		/** 类型化 artifact 的查看器进入 / 退出演示：父页面把帧铺满窗口或还原。 */
@@ -524,6 +530,10 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
 		case "hello":
 		case "keep-scroll":
 			return { ...head, kind: m.kind };
+		case "replaced":
+			return typeof m.on === "boolean"
+				? { ...head, kind: m.kind, on: m.on }
+				: null;
 		case "restore-scroll":
 			return isCoord(m.x) && isCoord(m.y)
 				? { ...head, kind: m.kind, x: m.x, y: m.y }
@@ -564,6 +574,8 @@ export function parsePageMessage(data: unknown): PageMessage | null {
 	if (!m) return null;
 	const head: Envelope = { v: m.v, channel: m.channel };
 	switch (m.kind) {
+		case "arrived":
+			return { ...head, kind: m.kind };
 		case "ready": {
 			if (!isFields(m.params)) return null;
 			if (m.path !== undefined && typeof m.path !== "string") return null;

@@ -101,13 +101,11 @@ function HeroAvatar({
 			)}
 		</span>
 	);
-	// 比别的页头高（到 88px），通知横幅再往下让（NotificationToasts）
-	if (!onClick) return <span data-tall-header="">{face}</span>;
+	if (!onClick) return <span>{face}</span>;
 	return (
 		<button
 			type="button"
 			data-testid="bot-hero-avatar"
-			data-tall-header=""
 			aria-label={label}
 			title={label}
 			className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"

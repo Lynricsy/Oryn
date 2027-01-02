@@ -91,7 +91,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		);
 		const out = container.querySelector(".tv-sec--out");
 		expect(out?.querySelector(".tv-fh-path")?.textContent).toBe("src/a.ts:3");
-		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1−1");
+		expect(container.querySelector(".sp-read")?.textContent).toBe("+1−1");
 	});
 
 	it("`@@:open` 写法按文件分段，正文行首的 + - [ 是内容；结果里的绝对路径按指令写法显示", () => {
@@ -243,7 +243,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 			"覆盖原文件4 B",
 		);
 		expect(
-			container.querySelectorAll(".tv-sec--out .tv-cl-row--add"),
+			container.querySelectorAll('.tv-sec--out .df-cell[data-kind="add"]'),
 		).toHaveLength(1);
 	});
 
@@ -294,7 +294,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 				defaultOpen
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")?.textContent).toBe("+1");
+		expect(container.querySelector(".sp-read .df-num")?.textContent).toBe("+1");
 		expect(container.textContent).toContain("op 1 is stale");
 		const heads = [...container.querySelectorAll(".tv-sec--out .tv-fgroup")];
 		expect(heads.map((h) => h.textContent?.includes("未写入"))).toEqual([
@@ -346,7 +346,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 		expect(
 			container.querySelector(".tv-sec--out .tv-fh-path")?.textContent,
 		).toBe("src/a.ts");
-		expect(container.querySelector(".tv-meta")?.textContent).toContain("预览");
+		expect(container.querySelector(".sp-read")?.textContent).toContain("预览");
 	});
 
 	it("resolve 应用 / reject 放弃两种结局的横幅与来源工具", () => {
@@ -382,7 +382,7 @@ describe("edit / write / ast_edit / resolve 卡片", () => {
 			/>,
 		).container;
 		expect(discard.querySelector(".tv-outcome--discard")).not.toBeNull();
-		expect(discard.querySelector(".tv-meta")?.textContent).toBe("已放弃");
+		expect(discard.querySelector(".sp-read")?.textContent).toBe("已放弃");
 	});
 });
 

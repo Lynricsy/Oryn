@@ -37,19 +37,16 @@ describe("助手的电脑的工具卡（M19 步骤 4.4）", () => {
 				result={{ content: [{ type: "text", text: "Linux orb 6.1.0" }] }}
 			/>,
 		);
-		expect(container.querySelector(".tv-cat")?.className).toBe(
-			plain.querySelector(".tv-cat")?.className,
-		);
-		expect(container.querySelector(".tv-cat")?.innerHTML).toBe(
-			plain.querySelector(".tv-cat")?.innerHTML,
+		expect(container.querySelector(".tl-tile")?.outerHTML).toBe(
+			plain.querySelector(".tl-tile")?.outerHTML,
 		);
 		expect(container.querySelector(".tv-cmd-text")).toHaveTextContent(
 			"uname -a",
 		);
-		expect(container.querySelector(".tv-name")).toHaveTextContent("bash");
-		expect(container.querySelector(".tv-name")).toHaveAttribute(
-			"title",
-			"computer_bash",
+		// 同一种工具不同来源：完整的工具名看得到
+		expect(container.querySelector("[data-tool]")).toHaveAttribute(
+			"data-tool",
+			"bash",
 		);
 		expect(screen.getByTestId("tool-computer-badge")).toHaveTextContent("电脑");
 		expect(
@@ -84,7 +81,7 @@ describe("工具卡片的结构化部分结果（M12 步骤 5）", () => {
 		expect(
 			container.querySelector('[data-agent-id="Alpha"].tv-subagent--running'),
 		).not.toBeNull();
-		expect(container.querySelector(".tv-partial")).toBeNull();
+		expect(container.querySelector(".sp-tail")).toBeNull();
 	});
 
 	it("运行中的 write xd://task 解包部分结果的 xdev.inner，用 task 渲染器显示进度", () => {
@@ -113,11 +110,11 @@ describe("工具卡片的结构化部分结果（M12 步骤 5）", () => {
 				}}
 			/>,
 		);
-		expect(container.querySelector(".tv-name")).toHaveTextContent("xd://task");
+		expect(nameOf(container)).toBe("xd://task");
 		expect(
 			container.querySelector('[data-agent-id="Alpha"].tv-subagent--running'),
 		).not.toBeNull();
-		expect(container.querySelector(".tv-partial")).toBeNull();
+		expect(container.querySelector(".sp-tail")).toBeNull();
 	});
 
 	it("未声明 livePartial 的 bash 仍输出文本尾巴", () => {
@@ -130,9 +127,7 @@ describe("工具卡片的结构化部分结果（M12 步骤 5）", () => {
 				partialResult={{ content: [{ type: "text", text: "line one" }] }}
 			/>,
 		);
-		expect(container.querySelector(".tv-partial")).toHaveTextContent(
-			"line one",
-		);
+		expect(container.querySelector(".sp-tail")).toHaveTextContent("line one");
 	});
 
 	it("task 有最终结果时渲染结果行，不渲染进度行", () => {
@@ -189,7 +184,7 @@ describe("工具卡片的结构化部分结果（M12 步骤 5）", () => {
 		expect(
 			container.querySelector(".tv-task--in_progress"),
 		).toBeInTheDocument();
-		expect(container.querySelector(".tv-partial")).toBeNull();
+		expect(container.querySelector(".sp-tail")).toBeNull();
 	});
 
 	it("运行中的 eval 用 details.cells 逐格渲染输出，不输出文本尾巴", () => {
@@ -219,19 +214,20 @@ describe("工具卡片的结构化部分结果（M12 步骤 5）", () => {
 			/>,
 		);
 		expect(container.querySelector(".tv-cell")).toHaveTextContent("partial-42");
-		expect(container.querySelector(".tv-partial")).toBeNull();
+		expect(container.querySelector(".sp-tail")).toBeNull();
 	});
 });
 
 const PNG_1PX =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
+/** 认得出是哪个工具：名字不常驻，放在卡头的悬停说明里（命令类写命令）。 */
 function nameOf(container: HTMLElement): string {
-	return container.querySelector(".tv-name")?.textContent ?? "";
+	return container.querySelector(".sp-head")?.getAttribute("title") ?? "";
 }
 
 function summaryOf(container: HTMLElement): string {
-	return container.querySelector(".tv-sum")?.textContent ?? "";
+	return container.querySelector(".sp-obj")?.textContent ?? "";
 }
 
 describe("xd:// 设备调用的卡片", () => {
@@ -248,8 +244,8 @@ describe("xd:// 设备调用的卡片", () => {
 			/>,
 		);
 		expect(nameOf(container)).toBe("xd://grep");
-		// 设备参数里的 `i` 作为意图显示在头部，不当成真实参数；真实参数在输入段
-		expect(summaryOf(container)).toBe("找");
+		// 设备参数里的 `i` 作为意图当标题，不当成真实参数；真实参数在输入段
+		expect(container.querySelector(".sp-title")).toHaveTextContent("找");
 		const input = screen.getByRole("region", { name: "输入" });
 		expect(input).toHaveTextContent("needle");
 		expect(input).toHaveTextContent("src");
@@ -286,7 +282,7 @@ describe("xd:// 设备调用的卡片", () => {
 			/>,
 		);
 		expect(nameOf(container)).toBe("xd://report_issue");
-		const sum = container.querySelector(".tv-sum");
+		const sum = container.querySelector(".sp-obj");
 		expect(sum?.querySelector(".tv-issue-tool")).toHaveTextContent("read");
 		expect(sum).toHaveTextContent("偏移量不对");
 	});
@@ -413,11 +409,9 @@ describe("xd:// 设备调用的卡片", () => {
 				defaultOpen
 			/>,
 		);
-		const nameEl = container.querySelector(".tv-name");
-		expect(nameEl).toHaveTextContent("github / search_issues");
-		expect(nameEl?.querySelector(".tv-muted")).toHaveTextContent("github");
-		expect(nameEl).toHaveAttribute("title", "xd://mcp__github_search_issues");
-		expect(summaryOf(container)).toBe("flaky");
+		expect(nameOf(container)).toBe("github / search_issues");
+		expect(container.querySelector(".ro-tag")).toHaveTextContent("Github");
+		expect(summaryOf(container)).toContain("flaky");
 		const body = container.querySelector(".tv-body");
 		expect(body).toHaveTextContent('"query": "flaky"');
 		expect(body?.querySelector("img.tv-img")).not.toBeNull();
@@ -443,7 +437,7 @@ describe("xd:// 设备调用的卡片", () => {
 			/>,
 		);
 		expect(nameOf(container)).toBe("my_srv / lookup");
-		expect(summaryOf(container)).toBe("id=7");
+		expect(container.querySelector(".tv-body")).toBeNull();
 	});
 
 	it("运行中的 MCP 设备在读数显示进度，不输出文本尾巴", () => {
@@ -470,10 +464,10 @@ describe("xd:// 设备调用的卡片", () => {
 				}}
 			/>,
 		);
-		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(container.querySelector(".sp-read")).toHaveTextContent(
 			"Scanning (3/10)",
 		);
-		expect(container.querySelector(".tv-partial")).toBeNull();
+		expect(container.querySelector(".sp-tail")).toBeNull();
 	});
 
 	it("普通文件的 write 不受影响，即使内容是 JSON 对象", () => {
@@ -525,10 +519,8 @@ describe("从 xd:// URL 推断的设备名不命中 Object 原型（M12 审查 c
 					defaultOpen
 				/>,
 			);
-			expect(container.querySelector(".tv-name")).toHaveTextContent(
-				`xd://${device}`,
-			);
-			expect(container.querySelector(".tv-cat--other")).not.toBeNull();
+			expect(nameOf(container)).toBe(`xd://${device}`);
+			expect(container.querySelector(".tl-tile")).not.toBeNull();
 		},
 	);
 
@@ -556,7 +548,7 @@ describe("从 xd:// URL 推断的设备名不命中 Object 原型（M12 审查 c
 		const { container } = render(
 			<ToolView name={name} args={{}} running defaultOpen />,
 		);
-		expect(container.querySelector(".tv-name")).toHaveTextContent(name);
+		expect(container.querySelector(".sp-title")).toHaveTextContent(name);
 	});
 });
 
@@ -574,9 +566,10 @@ describe("卡片头部的意图与展开体的输入 / 输出分段", () => {
 				result={bashResult}
 			/>,
 		);
-		expect(summaryOf(container)).toBe("跑单元测试");
-		fireEvent.click(container.querySelector(".tv-head") as HTMLElement);
-		expect(summaryOf(container)).toBe("跑单元测试");
+		const title = () => container.querySelector(".sp-title")?.textContent;
+		expect(title()).toBe("跑单元测试");
+		fireEvent.click(container.querySelector(".sp-head") as HTMLElement);
+		expect(title()).toBe("跑单元测试");
 		expect(screen.getByRole("region", { name: "输入" })).toHaveTextContent(
 			"make test",
 		);
@@ -629,7 +622,7 @@ describe("卡片头部的意图与展开体的输入 / 输出分段", () => {
 		const { container, rerender } = render(
 			<ToolView name="bash" args={args} running defaultOpen />,
 		);
-		const head = () => container.querySelector(".tv-head") as HTMLElement;
+		const head = () => container.querySelector(".sp-head") as HTMLElement;
 		expect(head()).toHaveAttribute("aria-expanded", "true");
 		// 结束了但仍是当前一批：保持展开
 		rerender(
@@ -869,7 +862,7 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 			/>,
 		);
 		expect(nameOf(container)).toBe("grep");
-		expect(summaryOf(container)).toBe("查 needle");
+		expect(container.querySelector(".sp-title")).toHaveTextContent("查 needle");
 		expect(screen.getByRole("region", { name: "输入" })).toHaveTextContent(
 			"needle",
 		);
@@ -916,11 +909,54 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 				defaultOpen
 			/>,
 		);
-		expect(nameOf(container)).toBe("bash");
+		expect(container.querySelector("[data-tool]")).toHaveAttribute(
+			"data-tool",
+			"bash",
+		);
 		const calls = screen.getByRole("region", { name: "工具调用" });
-		expect(calls.querySelector(".tv-name")).toHaveTextContent("onessh / exec");
+		expect(calls.querySelector(".sp-head")).toHaveAttribute(
+			"title",
+			"onessh / exec",
+		);
 		expect(screen.getByRole("region", { name: "输出" })).toHaveTextContent(
 			"a.go",
+		);
+	});
+
+	it("脚本里最后一次还在跑：它自己出的输出照样露着", () => {
+		const inner = { output: "跑到第三步" };
+		render(
+			<ToolView
+				name="bash"
+				args={{ command: "make; sandbox_exec sbx 'go test'" }}
+				running
+				partialResult={{
+					content: [],
+					details: {
+						toolCommands: [
+							{
+								tool: "notify",
+								mode: "execute",
+								exitCode: 0,
+								index: 0,
+								args: {},
+							},
+							{
+								tool: "sandbox_exec",
+								mode: "execute",
+								exitCode: 0,
+								index: 1,
+								args: { id: "sbx", command: "go test" },
+								inner,
+							},
+						],
+					},
+				}}
+				defaultOpen
+			/>,
+		);
+		expect(screen.getByRole("region", { name: "工具调用" })).toHaveTextContent(
+			"跑到第三步",
 		);
 	});
 
@@ -957,8 +993,11 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 				defaultOpen
 			/>,
 		);
-		expect(nameOf(container)).toBe("bash");
-		expect(container.querySelector(".tv-meta")).toHaveTextContent(
+		expect(container.querySelector("[data-tool]")).toHaveAttribute(
+			"data-tool",
+			"bash",
+		);
+		expect(container.querySelector(".sp-read")).toHaveTextContent(
 			"2 次工具调用",
 		);
 		const calls = screen.getByRole("region", { name: "工具调用" });
@@ -966,9 +1005,9 @@ describe("Core 19.1+ bash 工具命令（details.toolCommands）卡片解包", (
 			"onessh / exec",
 		);
 		const nested = [...calls.querySelectorAll(".tv-card")];
-		expect(nested.map((c) => c.querySelector(".tv-name")?.textContent)).toEqual(
-			["onessh / file_write", "onessh / exec"],
-		);
+		expect(
+			nested.map((c) => c.querySelector(".sp-head")?.getAttribute("title")),
+		).toEqual(["onessh / file_write", "onessh / exec"]);
 		expect(nested.map((c) => c.classList.contains("tv-card--error"))).toEqual([
 			false,
 			true,
@@ -992,8 +1031,10 @@ describe("被 agent 崩溃打断的调用（issue #9）", () => {
 		const card = container.querySelector(".tv-card");
 		expect(card?.classList.contains("tv-card--interrupted")).toBe(true);
 		expect(card?.classList.contains("tv-card--error")).toBe(false);
-		expect(container.querySelector(".tv-status--int")).not.toBeNull();
-		expect(screen.getByTestId("tool-interrupted").textContent).toBe("已中断");
+		expect(
+			container.querySelector('.tl-tile[data-state="int"]'),
+		).not.toBeNull();
+		expect(screen.getByTestId("tool-interrupted").textContent).toBe("停下了");
 	});
 
 	it("主人按中断停下的命令（Core 返回 [aborted] 出错结果）显示「已中断」，不打红叉", () => {
@@ -1008,7 +1049,9 @@ describe("被 agent 崩溃打断的调用（issue #9）", () => {
 				}}
 			/>,
 		);
-		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		expect(
+			container.querySelector('.tl-tile[data-state="int"]'),
+		).not.toBeNull();
 		expect(container.querySelector(".tv-card--error")).toBeNull();
 		expect(
 			container.querySelector("[data-testid=tool-interrupted]"),
@@ -1019,7 +1062,9 @@ describe("被 agent 崩溃打断的调用（issue #9）", () => {
 		const { container } = render(
 			<ToolView name="bash" args={{ command: "sleep 600" }} interrupted />,
 		);
-		expect(container.querySelector(".tv-status--int")).not.toBeNull();
+		expect(
+			container.querySelector('.tl-tile[data-state="int"]'),
+		).not.toBeNull();
 		const { container: failed } = render(
 			<ToolView
 				name="bash"
@@ -1027,7 +1072,7 @@ describe("被 agent 崩溃打断的调用（issue #9）", () => {
 				result={{ content: [{ type: "text", text: "exit 1" }], isError: true }}
 			/>,
 		);
-		expect(failed.querySelector(".tv-status--err")).not.toBeNull();
-		expect(failed.querySelector(".tv-status--int")).toBeNull();
+		expect(failed.querySelector('.tl-tile[data-state="err"]')).not.toBeNull();
+		expect(failed.querySelector('.tl-tile[data-state="int"]')).toBeNull();
 	});
 });

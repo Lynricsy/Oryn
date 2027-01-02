@@ -12136,8 +12136,11 @@ type Attachment struct {
 	CreatedAt TimestampMs `json:"createdAt"`
 
 	// ID `att_<ulid>`
-	ID   AttachmentID `json:"id"`
-	Mime string       `json:"mime"`
+	ID AttachmentID `json:"id"`
+
+	// InForks 从这条线程分叉出去的线程（含已归档的）也在用它，删掉后那边也没了。只在列线程附件时给，没有时省略
+	InForks *bool  `json:"inForks,omitempty"`
+	Mime    string `json:"mime"`
 
 	// Name 净化后的文件名（≤200 字节）
 	Name string `json:"name"`

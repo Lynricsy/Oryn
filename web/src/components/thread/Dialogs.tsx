@@ -107,6 +107,7 @@ import {
 import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { StructuredView } from "../ui/StructuredView";
 import { BtwDialog } from "./BtwDialog";
+import { FileArt } from "./ConfirmArt";
 import {
 	ContextBar,
 	ContextGauge,
@@ -406,6 +407,7 @@ export function ForkDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const qc = useQueryClient();
 	const navigate = useNavigate();
 	const [env, setEnv] = useState<"share" | "copy">("share");
 	const orb = useOrbOf(threadId);
@@ -429,6 +431,10 @@ export function ForkDialog({
 							try {
 								const from = location.pathname;
 								const thread = await forkThread(threadId, env, entryId);
+								// 附件列表里标着哪些被分叉用着，刚多了一条
+								void qc.invalidateQueries({
+									queryKey: ["attachments", threadId],
+								});
 								// 等的时候关掉了对话框或去了别的页面：人已经在做别的，不带走，给个入口
 								if (!open.current || location.pathname !== from) {
 									if (open.current) onClose();
@@ -1353,10 +1359,61 @@ function GoalDialog({
 	const hasGoal = !!g?.objective && g.status !== "dropped";
 	const paused = hasGoal && g?.status === "paused";
 	const replacing = hasGoal && !!g?.enabled && g.status !== "complete";
+	/** 已有暂停目标或开启精确模式时，Core 不接受新目标 */
+	const blocked = paused || !!precise;
 	const used = g?.tokensUsed ?? 0;
 	const parsedBudget = Number(nextBudget);
 	return (
-		<Dialog open unsaved={dirty} onClose={leave} title={t("goal.title")}>
+		<Dialog
+			open
+			unsaved={dirty}
+			onClose={leave}
+			title={t("goal.title")}
+			footer={
+				goal.data !== undefined &&
+				!blocked && (
+					<>
+						{/* 引导式设定只在没有目标时可用（Core 对进行中的目标会拒绝） */}
+						{!replacing && (
+							<Button
+								pending={busy !== null}
+								onClick={() =>
+									void act(
+										"guided",
+										objective.trim()
+											? { type: "guided_goal", initial: objective.trim() }
+											: { type: "guided_goal" },
+									).then((ok) => ok && settle(objective))
+								}
+							>
+								{t("goal.guided")}
+							</Button>
+						)}
+						<Button
+							variant="primary"
+							pending={busy !== null}
+							disabled={!objective.trim()}
+							onClick={() =>
+								void act("set", {
+									type: "set_goal",
+									objective: objective.trim(),
+									...(budget ? { tokenBudget: Number(budget) } : {}),
+								}).then((ok) => {
+									if (!ok) return;
+									// 途中又改过的留着
+									settle(objective, () => {
+										setObjective("");
+										setBudget("");
+									});
+								})
+							}
+						>
+							{replacing ? t("goal.replace") : t("goal.set")}
+						</Button>
+					</>
+				)
+			}
+		>
 			{goal.isPending ? (
 				<ReportLoading label={t("goal.loading")} />
 			) : goal.isLoadingError ? (
@@ -1559,8 +1616,7 @@ function GoalDialog({
 					<ReportSection
 						title={replacing ? t("goal.replaceTitle") : t("goal.newTitle")}
 					>
-						{/* 已有暂停目标或开启精确模式时，Core 不接受新目标。 */}
-						{paused || precise ? (
+						{blocked ? (
 							<Callout tone="neutral" role="status">
 								{precise ? t("mode.exitPrecise") : t("goal.pausedBlocks")}
 							</Callout>
@@ -1588,45 +1644,6 @@ function GoalDialog({
 										{t("goal.replaceWarning")}
 									</Callout>
 								)}
-								<div className="flex flex-wrap gap-2">
-									<Button
-										variant="primary"
-										pending={busy !== null}
-										disabled={!objective.trim()}
-										onClick={() =>
-											void act("set", {
-												type: "set_goal",
-												objective: objective.trim(),
-												...(budget ? { tokenBudget: Number(budget) } : {}),
-											}).then((ok) => {
-												if (!ok) return;
-												// 途中又改过的留着
-												settle(objective, () => {
-													setObjective("");
-													setBudget("");
-												});
-											})
-										}
-									>
-										{replacing ? t("goal.replace") : t("goal.set")}
-									</Button>
-									{/* 引导式设定只在没有目标时可用（Core 对进行中的目标会拒绝） */}
-									{!replacing && (
-										<Button
-											pending={busy !== null}
-											onClick={() =>
-												void act(
-													"guided",
-													objective.trim()
-														? { type: "guided_goal", initial: objective.trim() }
-														: { type: "guided_goal" },
-												).then((ok) => ok && settle(objective))
-											}
-										>
-											{t("goal.guided")}
-										</Button>
-									)}
-								</div>
 								{failed("set", "guided")}
 							</div>
 						)}
@@ -1649,12 +1666,27 @@ function EntryLabelDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const formId = useId();
 	const [label, setLabel] = useState("");
 	const [error, setError] = useState<unknown>(null);
 	return (
-		<Dialog open onClose={onClose} title={t("label.title")}>
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("label.title")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button type="submit" form={formId} variant="primary">
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
 			<form
-				className="flex gap-2"
+				id={formId}
 				onSubmit={async (e) => {
 					e.preventDefault();
 					try {
@@ -1676,9 +1708,6 @@ function EntryLabelDialog({
 					placeholder={t("label.placeholder")}
 					onChange={(e) => setLabel(e.target.value)}
 				/>
-				<Button type="submit" variant="primary">
-					{t("common.save")}
-				</Button>
 			</form>
 			<ErrorText error={error} />
 		</Dialog>
@@ -1696,13 +1725,33 @@ export function RenameDialog({
 	submit?: (title: string) => Promise<unknown>;
 }) {
 	const { t } = useTranslation();
+	const formId = useId();
 	const current = useThread(threadId, (s) => s.thread?.title ?? "");
 	const [title, setTitle] = useState(current);
 	const [error, setError] = useState<unknown>(null);
 	return (
-		<Dialog open onClose={onClose} title={t("thread.rename")}>
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("thread.rename")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button
+						type="submit"
+						form={formId}
+						variant="primary"
+						disabled={!title.trim()}
+					>
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
 			<form
-				className="flex gap-2"
+				id={formId}
 				onSubmit={async (e) => {
 					e.preventDefault();
 					try {
@@ -1716,11 +1765,13 @@ export function RenameDialog({
 				<TextInput
 					autoFocus
 					value={title}
+					// 全选，从头露出来（光标在末尾时长标题的开头会被卷走）
+					onFocus={(e) => {
+						const el = e.currentTarget;
+						el.setSelectionRange(0, el.value.length, "backward");
+					}}
 					onChange={(e) => setTitle(e.target.value)}
 				/>
-				<Button type="submit" variant="primary" disabled={!title.trim()}>
-					{t("common.save")}
-				</Button>
 			</form>
 			<ErrorText error={error} />
 		</Dialog>
@@ -1735,14 +1786,28 @@ export function LabelsDialog({
 	onClose: () => void;
 }) {
 	const { t } = useTranslation();
+	const formId = useId();
 	const current = useThread(threadId, (s) => s.thread?.labels) ?? NO_LABELS;
 	const [text, setText] = useState(current.join(", "));
 	const [error, setError] = useState<unknown>(null);
 	return (
-		<Dialog open onClose={onClose} title={t("thread.labels")}>
-			{/* 与改名、消息标签对话框一致：输入框与保存同一行，保存钮底边对齐输入框 */}
+		<Dialog
+			open
+			onClose={onClose}
+			title={t("thread.labels")}
+			footer={
+				<>
+					<Button variant="ghost" onClick={onClose}>
+						{t("common.cancel")}
+					</Button>
+					<Button type="submit" form={formId} variant="primary">
+						{t("common.save")}
+					</Button>
+				</>
+			}
+		>
 			<form
-				className="flex items-end gap-2"
+				id={formId}
 				onSubmit={async (e) => {
 					e.preventDefault();
 					const labels = text
@@ -1766,9 +1831,6 @@ export function LabelsDialog({
 						/>
 					</Field>
 				</div>
-				<Button type="submit" variant="primary">
-					{t("common.save")}
-				</Button>
 			</form>
 			<ErrorText error={error} />
 		</Dialog>
@@ -1927,7 +1989,26 @@ function AttachmentsDialog({
 													title: t("attachments.deleteConfirm", {
 														name: a.name,
 													}),
-													body: t("attachments.deleteConfirmBody"),
+													art: {
+														title: t("attachments.deleteThis"),
+														picture: <FileArt file={a} />,
+													},
+													body: (
+														<>
+															{t(
+																overview.data?.files.some(
+																	(f) => f.attachmentId === a.id,
+																)
+																	? "attachments.deleteConfirmBodyPublic"
+																	: "attachments.deleteConfirmBody",
+															)}
+															{a.inForks && (
+																<span className="mt-2 block">
+																	{t("attachments.deleteForksLose")}
+																</span>
+															)}
+														</>
+													),
 													action: t("common.delete"),
 													danger: true,
 												}))

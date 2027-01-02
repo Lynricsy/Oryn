@@ -70,7 +70,7 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 		? t("sideAsk.action.ask")
 		: parsed
 			? labelOf(parsed)
-			: "";
+			: t("btw.title");
 	const excerpt = card.compose?.text ?? parsed?.selected ?? "";
 	const latest = record ? latestTurn(record) : undefined;
 	const running = latest?.status === "running";
@@ -209,7 +209,7 @@ function CardView({ card }: { card: SideAskCard }): ReactNode {
 	if (compact || card.overModal)
 		return (
 			<Dialog open onClose={() => closeSideAsk()} title={label}>
-				<div className="-mx-5 -mt-1 flex max-h-[60dvh] flex-col">
+				<div className="-mx-(--dialog-x) -mt-1 flex max-h-[min(60dvh,var(--dialog-room))] flex-col">
 					<div className="px-5">{excerptLine}</div>
 					{content}
 				</div>
