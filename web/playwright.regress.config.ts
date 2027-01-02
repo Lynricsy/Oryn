@@ -22,6 +22,7 @@ const WEBKIT = [
 	"ask-pictures.e2e.ts",
 	"brand-row.e2e.ts",
 	"computer-entry.e2e.ts",
+	"float-dialog.e2e.ts",
 	"fold-motion.e2e.ts",
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
