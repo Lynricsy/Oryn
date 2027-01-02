@@ -349,8 +349,10 @@ describe("ScheduleDialog：每次新建线程", () => {
 		mount({ mode: "thread", threadId: M9_IDS.scheduledThread }, id);
 		await ready();
 		const runs = await within(dialog()).findByTestId("schedule-runs");
-		expect(runs).toHaveTextContent("工作区的存档坏了，恢复不了");
-		expect(dialog()).toHaveTextContent("存档损坏，已暂停");
+		const reason = "工作区的存档坏了，恢复不了";
+		expect(within(runs).getByText(reason)).toBeVisible();
+		expect(within(dialog()).getByText(`${reason}，已暂停`)).toBeVisible();
+		expect(within(dialog()).getAllByText(reason)).toHaveLength(1);
 		expect(dialog()).not.toHaveTextContent(
 			/连续失败|workspace_archive_corrupt/,
 		);

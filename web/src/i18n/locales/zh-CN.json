@@ -10306,7 +10306,7 @@
 			"agent_exited": "agent 中途退出",
 			"deliver_timeout": "消息没送进线程",
 			"environment_missing": "线程的环境找不到了",
-			"workspace_archive_corrupt": "工作区的存档坏了，恢复不了。",
+			"workspace_archive_corrupt": "工作区的存档坏了，恢复不了",
 			"gate": "闸门没放行",
 			"github_agent_required": "GitHub Agent 账号没连上",
 			"interrupted": "服务重启时断了",
@@ -10499,7 +10499,8 @@
 		"pausedArchived": "线程已归档，这个定时随之暂停。",
 		"pausedBotArchived": "所属的 Bot 已归档，这个定时随之暂停；取消归档 Bot 后自动恢复。",
 		"pausedOutOfScope": "这个定时由 Space 协调者设置。线程离开了该 Space 及其项目，所以自动暂停，不会自动恢复。你可以随时恢复或删除；线程回来后，协调者也能恢复它。线程还没回来时由你恢复，定时改归你所有。",
-		"archivePaused": "存档损坏，已暂停",
+		"archivePaused": "存档坏了，已暂停",
+		"archivePausedNotice": "工作区的存档坏了，恢复不了，已暂停",
 		"autoPaused": "连续失败，已自动暂停",
 		"autoPausedHint": "连续 {{n}} 次失败。检查最近运行的错误，修好后重新启用。",
 		"pausedReason": {

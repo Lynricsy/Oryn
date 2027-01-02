@@ -966,9 +966,7 @@ function ScheduleForm({
 					</div>
 				)}
 				{existing && archivePaused(existing) ? (
-					<Callout tone="warn" title={t("schedule.archivePaused")}>
-						{t("automation.reason.workspace_archive_corrupt")}
-					</Callout>
+					<Callout tone="warn">{t("schedule.archivePausedNotice")}</Callout>
 				) : (
 					existing?.pausedReason === "failures" && (
 						<Callout tone="warn" title={t("schedule.autoPaused")}>
