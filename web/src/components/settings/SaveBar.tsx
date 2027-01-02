@@ -8,8 +8,8 @@ import { reducedMotion } from "../../lib/motion";
 import { usePresence } from "../../lib/presence";
 import { Button, ErrorText } from "../ui/primitives";
 
-/** 比收放的过渡（180ms）长一点：卸下时高度已经回到 0 */
-const LEAVE_MS = 210;
+/** 浮出来的过渡（180ms）走完，再看有没有盖住正在写的框 */
+const OPENED_MS = 210;
 
 /** 加在有保存条的 `<form>` 上：里面的控件滚进视野时，底下给保存条（和手机键盘）留出位置。 */
 export const SAVE_BAR_ROOM =
@@ -36,11 +36,11 @@ export function SaveBar({
 	onReset: () => void;
 }): ReactNode {
 	const { t } = useTranslation();
-	const { mounted, shown } = usePresence(open, LEAVE_MS);
+	const bar = useRef<HTMLDivElement>(null);
+	const { mounted, shown } = usePresence(open, bar);
 	// 收起的那一下仍写着刚才的几项，不先变空
 	const last = useRef(changes);
 	if (open) last.current = changes;
-	const bar = useRef<HTMLDivElement>(null);
 	// 浮出来时可能盖住正在写的那个框：让到条的上面（让多少见 `SAVE_BAR_ROOM`）
 	useEffect(() => {
 		if (!open) return;
@@ -55,7 +55,7 @@ export function SaveBar({
 					block: "nearest",
 					behavior: reducedMotion() ? "auto" : "smooth",
 				});
-		}, LEAVE_MS);
+		}, OPENED_MS);
 		return () => clearTimeout(timer);
 	}, [open]);
 	if (!mounted) return null;

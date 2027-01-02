@@ -83,8 +83,18 @@ test("保存条收放不跳：刚挂上时和卸下前，卡和没有条时一�
 	const plain = await formCard(page).evaluate((card) => {
 		const bar = () => card.querySelector("[data-testid=save-bar]");
 		const height = () => card.getBoundingClientRect().height;
-		const w = window as unknown as { seen: number[]; first?: number };
+		const w = window as unknown as {
+			seen: number[];
+			first?: number;
+			last?: number;
+		};
 		w.seen = [];
+		// 卸下的那一刻量，不靠逐帧采样：机器忙时会漏掉最后几帧
+		const remove = Node.prototype.removeChild;
+		Node.prototype.removeChild = function <T extends Node>(child: T): T {
+			if (child === (bar() as Node | null)) w.last = height();
+			return remove.call(this, child) as T;
+		};
 		new MutationObserver(() => {
 			if (bar() && w.first === undefined) w.first = height();
 		}).observe(card, { childList: true, subtree: true });
@@ -101,12 +111,16 @@ test("保存条收放不跳：刚挂上时和卸下前，卡和没有条时一�
 	await page.waitForTimeout(400);
 	await branch.fill("main");
 	await expect(bar).toHaveCount(0);
-	const { first, seen } = await page.evaluate(() => {
-		const w = window as unknown as { seen: number[]; first?: number };
-		return { first: w.first, seen: w.seen };
+	const { first, last, seen } = await page.evaluate(() => {
+		const w = window as unknown as {
+			seen: number[];
+			first?: number;
+			last?: number;
+		};
+		return { first: w.first, last: w.last, seen: w.seen };
 	});
 	expect(Math.abs((first ?? 0) - plain)).toBeLessThan(1);
-	expect(Math.abs((seen.at(-1) ?? 0) - plain)).toBeLessThan(1);
+	expect(Math.abs((last ?? 0) - plain)).toBeLessThan(1);
 	expect(Math.max(...seen)).toBeGreaterThan(plain + 40);
 	// 只先长高、后变矮，中途不来回
 	const top = seen.indexOf(Math.max(...seen));
@@ -176,7 +190,7 @@ test("不认 field-sizing 的浏览器：介绍有几行就露几行，改短了
 	expect((await size()).shown).toBeLessThan(40);
 });
 
-test("软键盘弹出：正在写的脚本框滚到键盘和保存条上面，条贴着键盘", async ({
+test("软键盘弹出：正在写的脚本框和保存条都整个露在键盘上面，框在条的上面", async ({
 	page,
 	hasTouch,
 }) => {
@@ -209,21 +223,28 @@ test("软键盘弹出：正在写的脚本框滚到键盘和保存条上面，�
 		vv.height = innerHeight - kb;
 		window.visualViewport?.dispatchEvent(new Event("resize"));
 	}, KEYBOARD);
-	await page.keyboard.type("x");
 	const view = page.viewportSize();
 	if (!view) throw new Error("没有视口");
 	const keyboardTop = view.height - KEYBOARD;
+	// 还没打字、保存条没出来时，框就已经滚上来了
+	await expect
+		.poll(async () => {
+			const r = await box.boundingBox();
+			return r ? r.y + r.height : 9999;
+		})
+		.toBeLessThan(keyboardTop);
+	await page.keyboard.type("x");
 	const save = page
 		.getByTestId("save-bar")
 		.getByRole("button", { name: "保存" });
-	await expect
-		.poll(async () => {
-			const b = await save.boundingBox();
-			return b ? Math.abs(keyboardTop - 23 - b.y - b.height) : 999;
-		})
-		.toBeLessThan(3);
-	const b = await save.boundingBox();
-	const r = await box.boundingBox();
-	expect(r && b && r.y + r.height).toBeLessThanOrEqual(b?.y ?? 0);
-	expect(r?.y).toBeGreaterThan(0);
+	// 滚动是连着动的，量到停下为止。条可能吸在键盘上沿，也可能刚好落在卡底原位（高 10px 左右）
+	await expect(async () => {
+		const b = await save.boundingBox();
+		const r = await box.boundingBox();
+		if (!b || !r) throw new Error("保存条或脚本框不在页面上");
+		expect(b.y + b.height).toBeLessThan(keyboardTop);
+		expect(b.y + b.height).toBeGreaterThan(keyboardTop - 40);
+		expect(r.y + r.height).toBeLessThanOrEqual(b.y);
+		expect(r.y).toBeGreaterThan(0);
+	}).toPass({ timeout: 5_000 });
 });
