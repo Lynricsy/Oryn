@@ -2281,7 +2281,7 @@ paths:
       tags: [threads]
       operationId: decideLoginRecoveries
       summary: 继续所选工作线程或不再提示这一批；单条操作也使用本接口
-      description: 仅主人可用。全部继续也须提交眼前这批线程及版本。已换代的项目不操作，返回未应用的线程标识。
+      description: 仅主人可用。全部继续也须提交眼前这批线程及版本。逐条在写入时核对，已换代或被接手的只返回 changed。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -2293,12 +2293,12 @@ paths:
             schema: { $ref: '#/components/schemas/LoginRecoveryDecision' }
       responses:
         '200':
-          description: 略过的线程标识；空数组表示已全部受理，不保证已送到模型。
+          description: 与请求同序，每条独立受理。continued 代表已安排检查和接着做，不保证已送到模型。
           content:
             application/json:
               schema:
                 type: array
-                items: { type: string }
+                items: { $ref: '#/components/schemas/LoginRecoveryResult' }
         default: { $ref: '#/components/responses/Error' }
   /api/v1/threads/{id}/recovery/stop:
     parameters:
@@ -2307,7 +2307,7 @@ paths:
       tags: [threads]
       operationId: stopThreadRecovery
       summary: 停止这一次额度等待，不唤醒环境或中断已经发出的回合
-      description: 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+      description: 仅主人的网页会话和设备。409 区分 recovery_changed（版本变更）、recovery_replaced（换代）、recovery_sent（已发出）、recovery_gone（不再等待）。不会停止新一轮。
       security:
         - cookieAuth: []
           csrfHeader: []
@@ -24725,6 +24725,16 @@ components:
         id: { type: string, minLength: 1 }
         revision: { type: integer, format: int64, minimum: 1 }
         title: { type: string, description: 仅列表返回，操作时不需要 }
+    LoginRecoveryResult:
+      type: object
+      required: [threadId, status]
+      properties:
+        threadId: { type: string }
+        status:
+          type: string
+          enum: [continued, dismissed, changed, failed]
+          x-enum-varnames: [LoginContinued, LoginDismissed, LoginChanged, LoginFailed]
+        reason: { type: string, description: 'changed 为 recovery_changed；failed 为 storage_error。不含错误原文。' }
     LoginRecoveryDecision:
       type: object
       required: [provider, action, items]
@@ -29073,8 +29083,9 @@ components:
     RecoveryNotice:
       type: object
       description: 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。
-      required: [phase, reason, count]
+      required: [provider, phase, reason, count]
       properties:
+        provider: { type: string, description: 发生错误时的供应商标识，不是账号或密钥 }
         phase: { type: string }
         reason: { type: string }
         count: { type: integer, minimum: 1 }

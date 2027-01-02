@@ -1848,7 +1848,7 @@ export interface paths {
         put?: never;
         /**
          * 继续所选工作线程或不再提示这一批；单条操作也使用本接口
-         * @description 仅主人可用。全部继续也须提交眼前这批线程及版本。已换代的项目不操作，返回未应用的线程标识。
+         * @description 仅主人可用。全部继续也须提交眼前这批线程及版本。逐条在写入时核对，已换代或被接手的只返回 changed。
          */
         post: operations["decideLoginRecoveries"];
         delete?: never;
@@ -1870,7 +1870,7 @@ export interface paths {
         put?: never;
         /**
          * 停止这一次额度等待，不唤醒环境或中断已经发出的回合
-         * @description 仅主人的网页会话和设备。代次或版本变化、已经发出或不再等待时返回 409 recovery_changed，刷新后再操作。
+         * @description 仅主人的网页会话和设备。409 区分 recovery_changed（版本变更）、recovery_replaced（换代）、recovery_sent（已发出）、recovery_gone（不再等待）。不会停止新一轮。
          */
         post: operations["stopThreadRecovery"];
         delete?: never;
@@ -19875,6 +19875,13 @@ export interface components {
             /** @description 仅列表返回，操作时不需要 */
             title?: string;
         };
+        LoginRecoveryResult: {
+            threadId: string;
+            /** @enum {string} */
+            status: "continued" | "dismissed" | "changed" | "failed";
+            /** @description changed 为 recovery_changed；failed 为 storage_error。不含错误原文。 */
+            reason?: string;
+        };
         LoginRecoveryDecision: {
             provider: string;
             /** @enum {string} */
@@ -23087,6 +23094,8 @@ export interface components {
         };
         /** @description 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。 */
         RecoveryNotice: {
+            /** @description 发生错误时的供应商标识，不是账号或密钥 */
+            provider: string;
             phase: string;
             reason: string;
             count: number;
@@ -29754,13 +29763,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description 略过的线程标识；空数组表示已全部受理，不保证已送到模型。 */
+            /** @description 与请求同序，每条独立受理。continued 代表已安排检查和接着做，不保证已送到模型。 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": string[];
+                    "application/json": components["schemas"]["LoginRecoveryResult"][];
                 };
             };
             default: components["responses"]["Error"];

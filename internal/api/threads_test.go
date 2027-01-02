@@ -145,9 +145,10 @@ func TestLoginRecoveryAPI(t *testing.T) {
 	require.Equal(t, "待确认", *cards[0].Title)
 	req(dev, `{"provider":"lab","action":"continue","items":[`+item+`,`+item+`]}`, 400)
 	req(dev, `{"provider":"lab","action":"dismiss","items":[]}`, 400)
-	require.JSONEq(t, `["`+id+`"]`, req(dev, `{"provider":"wrong","action":"continue","items":[`+item+`]}`, 200))
-	require.JSONEq(t, `[]`, req(dev, yes, 200))
-	require.JSONEq(t, `["`+id+`"]`, req(dev, yes, 200))
+	const changed = `[{"threadId":"` + id + `","status":"changed","reason":"recovery_changed"}]`
+	require.JSONEq(t, changed, req(dev, `{"provider":"wrong","action":"continue","items":[`+item+`]}`, 200))
+	require.JSONEq(t, `[{"threadId":"`+id+`","status":"continued"}]`, req(dev, yes, 200))
+	require.JSONEq(t, changed, req(dev, yes, 200))
 	require.JSONEq(t, `[]`, req(dev, "", 200))
 }
 
@@ -160,27 +161,32 @@ func TestStopThreadRecovery(t *testing.T) {
 	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at)
 		VALUES (?,'r',2,'m','failed','lab','m','resuming','quota',1,2)`, id)
 	require.NoError(t, err)
-	stop := func(p auth.Principal, body string, want int) {
+	stop := func(p auth.Principal, body string, want int) string {
 		t.Helper()
 		req := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), "POST", "/api/v1/threads/"+id+"/recovery/stop", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, want, w.Code, w.Body.String())
+		var e struct{ Code string }
+		if want == 409 {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &e))
+		}
+		return e.Code
 	}
 	device := auth.Principal{Kind: auth.KindDevice, ID: "dev_x"}
 	const valid = `{"id":"r","revision":2}`
 	stop(auth.Principal{Kind: auth.KindAssistant}, valid, 403)
 	stop(auth.Principal{Kind: auth.KindWeb, Recovery: true}, valid, 403)
 	stop(device, `{"id":"r"}`, 400)
-	stop(device, `{"id":"old","revision":2}`, 409)
-	stop(device, `{"id":"r","revision":1}`, 409)
+	require.Equal(t, "recovery_replaced", stop(device, `{"id":"old","revision":2}`, 409))
+	require.Equal(t, "recovery_changed", stop(device, `{"id":"r","revision":1}`, 409))
 	stop(device, valid, 204)
-	stop(device, valid, 409)
+	require.Equal(t, "recovery_gone", stop(device, valid, 409))
 	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,revision,file,entry_id,provider,model,phase,reason,since,due_at,sent_at)
 		VALUES (?,'r2',3,'m','failed','lab','m','resuming','quota',1,2,2)`, id)
 	require.NoError(t, err)
-	stop(device, `{"id":"r2","revision":3}`, 409)
+	require.Equal(t, "recovery_sent", stop(device, `{"id":"r2","revision":3}`, 409))
 	row, err := e.st.Reader().GetThreadRecovery(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, "r2", row.ID)
