@@ -484,20 +484,35 @@ func (q *Queries) GetScheduleRun(ctx context.Context, id string) (ScheduleRun, e
 }
 
 const getScheduleSummary = `-- name: GetScheduleSummary :one
-SELECT id, enabled, next_run_at FROM schedules WHERE thread_id = CAST(?1 AS TEXT)
+SELECT s.id,s.enabled,s.next_run_at,c.resume_at AS quota_resume_at,c.reason AS quota_reason,
+  EXISTS (SELECT 1 FROM schedule_runs r WHERE r.id=(SELECT x.id FROM schedule_runs x
+    WHERE x.schedule_id=s.id AND x.trigger<>'manual' ORDER BY x.started_at DESC,x.id DESC LIMIT 1)
+    AND r.status='skipped' AND r.error='quota_waiting' AND s.enabled AND s.kind='once' AND s.next_run_at>s.run_at) AS quota_pending
+FROM schedules s LEFT JOIN thread_recoveries c ON c.thread_id=s.thread_id AND c.due_at IS NOT NULL
+WHERE s.thread_id=CAST(?1 AS TEXT)
 `
 
 type GetScheduleSummaryRow struct {
-	ID        string `json:"id"`
-	Enabled   bool   `json:"enabled"`
-	NextRunAt *int64 `json:"nextRunAt"`
+	ID            string  `json:"id"`
+	Enabled       bool    `json:"enabled"`
+	NextRunAt     *int64  `json:"nextRunAt"`
+	QuotaResumeAt *int64  `json:"quotaResumeAt"`
+	QuotaReason   *string `json:"quotaReason"`
+	QuotaPending  bool    `json:"quotaPending"`
 }
 
 // Thread.schedule for one thread (thread-mode schedule only).
 func (q *Queries) GetScheduleSummary(ctx context.Context, threadID string) (GetScheduleSummaryRow, error) {
 	row := q.db.QueryRowContext(ctx, getScheduleSummary, threadID)
 	var i GetScheduleSummaryRow
-	err := row.Scan(&i.ID, &i.Enabled, &i.NextRunAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Enabled,
+		&i.NextRunAt,
+		&i.QuotaResumeAt,
+		&i.QuotaReason,
+		&i.QuotaPending,
+	)
 	return i, err
 }
 
@@ -1068,14 +1083,22 @@ func (q *Queries) ListScheduleRuns(ctx context.Context, arg ListScheduleRunsPara
 }
 
 const listScheduleSummaries = `-- name: ListScheduleSummaries :many
-SELECT id, CAST(thread_id AS TEXT) AS thread_id, enabled, next_run_at FROM schedules WHERE mode = 'thread'
+SELECT s.id,CAST(s.thread_id AS TEXT) AS thread_id,s.enabled,s.next_run_at,c.resume_at AS quota_resume_at,c.reason AS quota_reason,
+  EXISTS (SELECT 1 FROM schedule_runs r WHERE r.id=(SELECT x.id FROM schedule_runs x
+    WHERE x.schedule_id=s.id AND x.trigger<>'manual' ORDER BY x.started_at DESC,x.id DESC LIMIT 1)
+    AND r.status='skipped' AND r.error='quota_waiting' AND s.enabled AND s.kind='once' AND s.next_run_at>s.run_at) AS quota_pending
+FROM schedules s LEFT JOIN thread_recoveries c ON c.thread_id=s.thread_id AND c.due_at IS NOT NULL
+WHERE s.mode='thread'
 `
 
 type ListScheduleSummariesRow struct {
-	ID        string `json:"id"`
-	ThreadID  string `json:"threadId"`
-	Enabled   bool   `json:"enabled"`
-	NextRunAt *int64 `json:"nextRunAt"`
+	ID            string  `json:"id"`
+	ThreadID      string  `json:"threadId"`
+	Enabled       bool    `json:"enabled"`
+	NextRunAt     *int64  `json:"nextRunAt"`
+	QuotaResumeAt *int64  `json:"quotaResumeAt"`
+	QuotaReason   *string `json:"quotaReason"`
+	QuotaPending  bool    `json:"quotaPending"`
 }
 
 // Thread.schedule for list paths: every thread-mode schedule.
@@ -1093,6 +1116,9 @@ func (q *Queries) ListScheduleSummaries(ctx context.Context) ([]ListScheduleSumm
 			&i.ThreadID,
 			&i.Enabled,
 			&i.NextRunAt,
+			&i.QuotaResumeAt,
+			&i.QuotaReason,
+			&i.QuotaPending,
 		); err != nil {
 			return nil, err
 		}
@@ -1497,6 +1523,36 @@ func (q *Queries) PauseSchedulesOutOfScope(ctx context.Context, now int64) ([]st
 		return nil, err
 	}
 	return items, nil
+}
+
+const recordThreadReportWait = `-- name: RecordThreadReportWait :exec
+INSERT INTO coord_actions (id, ts, actor_kind, actor_thread_id, origin, action, target_thread_id, summary, ok)
+SELECT 'cac_' || substr(r.gen, 5), CAST(?1 AS INTEGER), 'agent', r.thread_id, 'auto', 'send_message', r.report_to, CAST(?2 AS TEXT), 1
+FROM thread_reports r JOIN thread_recoveries c ON c.thread_id = r.thread_id
+WHERE r.thread_id = ?3 AND r.gen = ?4 AND r.phase = ''
+  AND c.id = ?5 AND c.revision = ?6 AND c.due_at IS NOT NULL
+ON CONFLICT(id) DO NOTHING
+`
+
+type RecordThreadReportWaitParams struct {
+	Now        int64  `json:"now"`
+	Summary    string `json:"summary"`
+	ThreadID   string `json:"threadId"`
+	Gen        string `json:"gen"`
+	RecoveryID string `json:"recoveryId"`
+	Revision   int64  `json:"revision"`
+}
+
+func (q *Queries) RecordThreadReportWait(ctx context.Context, arg RecordThreadReportWaitParams) error {
+	_, err := q.db.ExecContext(ctx, recordThreadReportWait,
+		arg.Now,
+		arg.Summary,
+		arg.ThreadID,
+		arg.Gen,
+		arg.RecoveryID,
+		arg.Revision,
+	)
+	return err
 }
 
 const releaseOutOfScopeSchedule = `-- name: ReleaseOutOfScopeSchedule :exec

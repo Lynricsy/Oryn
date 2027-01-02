@@ -156,6 +156,12 @@ func (s *Service) tickLocked(ctx context.Context) {
 			delete(s.fireFails, id)
 		}
 	}
+	// 线程被级联删除时不会再触发，过了复查点即可丢弃它的通知记录。
+	for threadID, n := range s.quotaNotices {
+		if n.next <= nowMs && !seen[n.id] {
+			delete(s.quotaNotices, threadID)
+		}
+	}
 }
 
 // armLocked 按最早的 next_run_at 上定时器（封顶 1 小时）。剩下的已到期定时都在隔离 / 退避中（holdUntil）时，
@@ -290,6 +296,8 @@ func (s *Service) processEvents(ctx context.Context) {
 			s.onTurn(ctx, ev.turn)
 		case evRecheck:
 			s.onRecheck(ctx, ev.threadID)
+		case evRecovery:
+			s.onRecoveryChanged(ctx, ev.threadID)
 		case evSettleTimeout:
 			s.onSettleTimeout(ctx, ev.runID)
 		case evSupplement:
@@ -324,6 +332,8 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 	nowMs := now.UnixMilli()
 	var fp *fireParams
 	var threadID string
+	var wait *apigen.ScheduleQuotaWait
+	var nextCheck int64
 	advanced, held, heldName := false, false, ""
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		sc, err := q.GetSchedule(ctx, id)
@@ -362,26 +372,37 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 			adv.Enabled, adv.PausedReason, adv.NextRunAt = false, new(pausedArchived), nil
 		}
 		if sc.Mode == ModeThread {
-			previous, why, err := quotaDecision(ctx, q, sc, archived)
+			var r db.ThreadRecovery
+			if !archived {
+				r, err = threadRecovery(ctx, q, threadID)
+				if err != nil {
+					return err
+				}
+			}
+			previous, why, err := quotaDecision(ctx, q, sc, archived, &r)
 			if err != nil {
 				return err
 			}
 			if why == threads.CodeQuotaWaiting {
 				status, reason = runSkipped, why
 				if sc.Kind == KindOnce {
-					adv.Enabled, adv.PausedReason, adv.NextRunAt = true, nil, new(nowMs+quotaRecheck.Milliseconds())
+					wait = threads.ScheduleWait(true, r.ResumeAt, &r.Reason, nowMs)
+					nextCheck = nowMs + quotaRecheck.Milliseconds()
+					adv.Enabled, adv.PausedReason, adv.NextRunAt = true, nil, &nextCheck
 				}
 			}
 			if previous != "" && why != "" {
-				// 只是复查上次等待；不重复记运行，也不推进次数和上次触发时间。
-				if why != threads.CodeQuotaWaiting {
+				// 复查只挪动内部定时器；真正停止时才更新运行记录、更新时间和页面。
+				adv.LastRunAt, adv.RunCount = sc.LastRunAt, sc.RunCount
+				if why == threads.CodeQuotaWaiting {
+					adv.UpdatedAt = sc.UpdatedAt
+				} else {
 					if err := q.SetScheduleRunStatus(ctx, db.SetScheduleRunStatusParams{ID: previous, Status: runSkipped,
 						FinishedAt: &nowMs, Error: new("quota_stopped: " + why)}); err != nil {
 						return err
 					}
+					advanced = true
 				}
-				advanced = true
-				adv.LastRunAt, adv.RunCount = sc.LastRunAt, sc.RunCount
 				return q.AdvanceSchedule(ctx, adv)
 			}
 		}
@@ -419,6 +440,14 @@ func (s *Service) fire(ctx context.Context, id string, now time.Time) error {
 	})
 	if err != nil {
 		return err
+	}
+	if wait != nil {
+		// 只在事务提交后记住新投影；即使没有收到恢复通知，时间自然过期也会刷新。
+		if s.rememberQuota(threadID, id, nextCheck, wait) {
+			advanced = true
+		}
+	} else if advanced && threadID != "" {
+		delete(s.quotaNotices, threadID)
 	}
 	if !advanced {
 		return nil
@@ -1225,6 +1254,7 @@ func (s *Service) post(ctx context.Context, threadID, title, body string) {
 func (s *Service) recover(ctx context.Context) {
 	s.loopMu.Lock()
 	defer s.loopMu.Unlock()
+	s.restoreQuotaNotices(ctx)
 	runs, err := s.st.Q.ListOpenScheduleRuns(ctx)
 	if err != nil {
 		slog.Warn("schedule: 读取未结束运行失败", "err", err)

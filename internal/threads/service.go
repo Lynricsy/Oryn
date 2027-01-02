@@ -147,12 +147,13 @@ type Service struct {
 	// rewrote 供测试在就绪流程重写完一条消息时改变外部状态；nil = 不通知。
 	rewrote func(key string)
 	// swapWaitsResize 供测试得知热换停下等配置调整；nil = 不通知。
-	swapWaitsResize func(orbID string)
-	cfg             Config
-	st              *store.Store
-	orbs            Orbs
-	sink            atomic.Pointer[sinkBox]
-	obs             atomic.Pointer[observerList]
+	swapWaitsResize  func(orbID string)
+	cfg              Config
+	st               *store.Store
+	orbs             Orbs
+	sink             atomic.Pointer[sinkBox]
+	obs              atomic.Pointer[observerList]
+	recoveryVersions sync.Map // threadID → 已通知的登记版本，防止每条普通消息都触发收尾
 	// Presence 由实时连接更新，通知服务与其他在场判定共用。
 	Presence Presence
 	// obsMu 串行化 AddObserver。
@@ -1155,7 +1156,7 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 	ev := StateEvent{ThreadID: t.id, Prev: prev, State: st, Quiet: silent, Auto: t.autoOnly, CardsOnly: t.cardsOnlyLocked(),
 		OriginBot: t.originBot, AdvisorWait: t.advisor.waiting}
 	if r := s.results.Load(); r != nil && t.kind == KindWork && !t.hidden && !t.main {
-		t.result.transition(ev, t.lastSeq)
+		t.result.transition(ev, t.lastSeq, s.RecoveryEnabled())
 	}
 	if err := s.saveState(ctx, t, now, markUnread || t.stateUnsaved != 0); err != nil {
 		slog.Warn("threads: 写入线程状态失败，稍后补写", "thread", t.id, "state", st, "err", err)
@@ -1280,7 +1281,28 @@ func (s *Service) publish(ctx context.Context, id string) {
 		return
 	}
 	s.out().IndexUpsert(api)
+	if s.RecoveryEnabled() && row.Kind == KindWork {
+		if r := api.Recovery; r != nil {
+			version := struct {
+				id  string
+				rev int64
+			}{r.ID, r.Revision}
+			if prev, _ := s.recoveryVersions.Swap(id, version); prev == version {
+				return
+			}
+		} else if _, known := s.recoveryVersions.LoadAndDelete(id); !known {
+			return
+		}
+		for _, o := range *s.obs.Load() {
+			if ro, ok := o.(interface{ RecoveryChanged(string) }); ok {
+				ro.RecoveryChanged(id)
+			}
+		}
+	}
 }
+
+// RecoveryEnabled 报告工作线程是否启用额度恢复，未启用时保持原有结算时序。
+func (s *Service) RecoveryEnabled() bool { return s.cfg.RecoveryQuota != nil }
 
 // publishParent 在子线程增删或跨越 idle 边界后推送父线程摘要（childCount / childDoneCount 随之更新）。
 // 持父线程锁调用 publish，与父线程自身的推送串行；调用方不得持有任何线程锁。parentID 为空或父线程已删时不推送。

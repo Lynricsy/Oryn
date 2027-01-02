@@ -29,10 +29,12 @@ type quotaReading struct {
 }
 
 type recoveryWorker struct {
-	s        *Service
-	now      func() int64
-	budget   func(context.Context) (apigen.BudgetStatus, error)
-	readings map[string]quotaReading // 只属于一轮中的一个供应商，串行访问
+	s            *Service
+	now          func() int64
+	budget       func(context.Context) (apigen.BudgetStatus, error)
+	readings     map[string]quotaReading // 只属于一轮中的一个供应商，串行访问
+	changedQuota func(string) apigen.QuotaStatus
+	batchStarted int64
 }
 
 // StartRecovery 在接受请求前调用一次。关闭功能后重启不会留下可在下次启用时复活的意图。
@@ -74,6 +76,7 @@ func (w *recoveryWorker) run(ctx context.Context) {
 			wg.Go(func() {
 				defer providers.Delete(provider)
 				batch := *w
+				batch.batchStarted = now
 				batch.readings = make(map[string]quotaReading)
 				for _, id := range ids {
 					if ctx.Err() != nil || len(slots) == cap(slots) {
@@ -233,6 +236,18 @@ func (w *recoveryWorker) prepareFor(ctx context.Context, id, provider string) (*
 	if r.SentAt == nil {
 		if r.Attempt >= recoveryLimit {
 			return nil, w.stop(ctx, r, "attempt_limit")
+		}
+		// 读额度期间又换过凭据的行留给下一批，不能套用前一次的快照。
+		if w.batchStarted != 0 && r.CheckAt != nil && *r.CheckAt > w.batchStarted && w.changedQuota != nil {
+			return nil, nil
+		}
+		switch r.Reason {
+		case "credential_changed", "key_changed", "login_continue":
+			return nil, w.checkCredentials(ctx, r)
+		case "credential_unknown", "key_unknown":
+			if r.ResumeAt == nil {
+				return nil, w.checkCredentials(ctx, r)
+			}
 		}
 		if r.ResumeAt != nil && now < *r.ResumeAt {
 			return nil, w.later(ctx, r, time.Duration(*r.ResumeAt-now)*time.Millisecond)

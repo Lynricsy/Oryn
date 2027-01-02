@@ -41,12 +41,14 @@ func sentBy(conv string) func(text string) bool {
 	}
 }
 
-// repEvent 是排队的回报事件：状态变化、带标签投递的终态、终态之后的补充，或「条目已入库」的重查（恰有其一）。
+// repEvent 是排队的回报事件：状态变化、带标签投递的终态、补充、换人查，或条目入库、额度接续变化后的重查。
 type repEvent struct {
 	seq     uint64
 	state   *threads.StateEvent
 	turn    *threads.TurnEvent
 	entries string
+	// recovery 表示 entries 是额度接续变化的线程，只重查它的派发，不处理 Space 来信。
+	recovery bool
 	// supplement 是对已经回报过的回合的补充。
 	supplement *threads.TurnEvent
 	// review 是换人查停下来等主人，或已经结束（review.go）。
@@ -142,6 +144,11 @@ func (s *Service) EntriesAppended(threadID string) {
 	if need {
 		s.push(repEvent{entries: threadID})
 	}
+}
+
+// RecoveryChanged 在线程锁下只入队。额度核实、停止或接续成功时不一定再有状态变化。
+func (s *Service) RecoveryChanged(threadID string) {
+	s.push(repEvent{entries: threadID, recovery: true})
 }
 
 // InputRequested 实现 threads.Observer：记下待答问题的标题，awaiting_input 的回报里给出。
@@ -277,10 +284,13 @@ func (s *Service) handleReport(ctx context.Context, ev repEvent) {
 		s.reportSupplement(ctx, *ev.supplement)
 		return
 	}
-	if ev.entries != "" {
-		s.stepReportsTo(ctx, id)
+	waiting := false
+	if !ev.recovery {
+		if ev.entries != "" {
+			s.stepReportsTo(ctx, id)
+		}
+		waiting = s.handleSpaceMessages(ctx, ev)
 	}
-	waiting := s.handleSpaceMessages(ctx, ev)
 	regs, err := s.st.Q.ListThreadReports(ctx, id)
 	if err != nil {
 		slog.Warn("coord: 读取回报登记失败", "thread", id, "err", err)
@@ -314,6 +324,12 @@ func (s *Service) handleRegistration(ctx context.Context, ev repEvent, r db.Thre
 	}
 	if r.Phase != phaseWaiting {
 		return false // 已有终态，在投递：由 stepReport 推进
+	}
+	if stopped, wait := s.reportRecovery(ctx, r); wait {
+		return true
+	} else if stopped {
+		// 取事件时可能已从等待变成停止，不能再等一次带原标签的 TurnEnded。
+		return s.recheckUntagged(ctx, r)
 	}
 	s.mu.Lock()
 	seq, tagged := s.armed[r.Gen]
@@ -412,8 +428,27 @@ func (s *Service) recovered(ctx context.Context, r db.ThreadReport) (out threads
 	out, ok, err = s.th.RecoveredOutcomeMatch(ctx, r.ThreadID, r.Gen, sentBy(r.ReportTo), r.RequestedAt)
 	if err != nil {
 		slog.Warn("coord: 查找回合终态失败，稍后再查", "thread", r.ThreadID, "err", err)
+		return out, false, err
 	}
-	return out, ok, err
+	// 失败条目和恢复登记一起提交，可能刚好在事件处理期间入库。补扫和迟到的更正也不能抢报。
+	if !ok || out.Status == threads.TurnError || out.Status == threads.TurnCompleted && s.reviews != nil {
+		stopped, wait := s.reportRecovery(ctx, r)
+		if wait {
+			return threads.TurnEvent{}, false, errReportPending
+		}
+		// 退回去改时原派发的回合已成功，改到一半出错仍要报错。
+		if stopped && !out.NotRun && (out.Status != threads.TurnCompleted || s.reviewUnfinished(ctx, r.ThreadID) != nil) {
+			// retry 已退叶但接续最终停了，原失败条目可能已不在活动分支。不能替还在排队的另一份派发结算。
+			if !ok {
+				n, err := s.st.Reader().CountWaitingTaggedSends(ctx, db.CountWaitingTaggedSendsParams{ThreadID: r.ThreadID, Tag: r.Gen})
+				if err != nil || n != 0 {
+					return out, false, err
+				}
+			}
+			return threads.TurnEvent{ThreadID: r.ThreadID, Status: threads.TurnError, HasText: true, Error: "任务已停下，没能接着做"}, true, nil
+		}
+	}
+	return out, ok, nil
 }
 
 // disarm 让登记不再等 TurnEnded，改从会话记录里找结局（EntriesAppended 与 settleRestedReports）。
@@ -426,7 +461,8 @@ func (s *Service) disarm(gen string) {
 // settleTurn 处理登记的那次投递的 TurnEnded。没看到回合怎么结束的（与 agent 重新同步过）改从会话记录里找，返回是否还要等条目入库；
 // 结束了但没看到正文的，正文也只取会话记录里它自己的。
 func (s *Service) settleTurn(ctx context.Context, r db.ThreadReport, ev threads.TurnEvent) (waiting bool) {
-	if ev.Status == threads.TurnUnknown {
+	// prompt_result 可能先于失败条目到达。接续开着时，等原派发在活动分支上的结局，不使用旧的失败帧。
+	if ev.Status == threads.TurnUnknown || ev.Status == threads.TurnError && !ev.Local && !ev.NotRun && s.th.RecoveryEnabled() {
 		s.disarm(r.Gen)
 		return s.recheckUntagged(ctx, r)
 	}
@@ -460,17 +496,30 @@ func (s *Service) settleRestedReports(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
+		// 等待期间无需联系环境追平会话。即使进程重启错过了通知，也按原代号补记进展。
+		stopped, wait := s.reportRecovery(ctx, r)
+		if wait {
+			continue
+		}
 		// 会话记录追平之后仍没有，才算没有：正在补同步时继续等
 		if ok, err := s.th.EntriesCurrent(ctx, r.ThreadID); err != nil || !ok {
 			continue
 		}
 		s.repMu.Lock()
-		s.settleRestedReport(ctx, r)
+		s.settleRestedReport(ctx, r, stopped)
 		s.repMu.Unlock()
 	}
 }
 
-func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport) {
+func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport, stopped bool) {
+	cur, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
+	if err != nil || cur.Phase != phaseWaiting {
+		return // 已经结算、被替换
+	}
+	if stopped {
+		s.recheckUntagged(ctx, cur)
+		return
+	}
 	if s.reviewPending(ctx, r.ThreadID) {
 		return
 	}
@@ -478,13 +527,12 @@ func (s *Service) settleRestedReport(ctx context.Context, r db.ThreadReport) {
 	_, tagged := s.armed[r.Gen]
 	held := s.held[r.Gen] != nil
 	s.mu.Unlock()
-	cur, err := s.st.Q.GetThreadReportGen(ctx, db.GetThreadReportGenParams{ThreadID: r.ThreadID, Gen: r.Gen})
-	if held && err == nil && cur.Phase == phaseWaiting {
+	if held {
 		s.releaseHeld(ctx, cur) // 扣下之后没有等到查完的消息
 		return
 	}
-	if tagged || err != nil || cur.Phase != phaseWaiting {
-		return // 等 TurnEnded，或期间已经结算、被替换
+	if tagged {
+		return // 等 TurnEnded
 	}
 	if settled, err := s.th.TurnSettled(ctx, r.ThreadID); err != nil || !settled {
 		return

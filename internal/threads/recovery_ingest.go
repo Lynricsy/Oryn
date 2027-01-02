@@ -50,6 +50,14 @@ func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, 
 			return nil, nil
 		}
 		if old.ID != "" {
+			// 终态帧先到时，活动一直留在原起点。仅凭退叶、工具步骤和撤销登记都不能补结论。
+			if old.DueAt != nil && !input && last.Assistant && (last.stopReason == "stop" || last.stopReason == "length" || last.stopReason == "aborted") &&
+				(t.state == StateIdle || t.cardsOnlyLocked()) {
+				_, err := q.EndResultActivity(ctx, db.EndResultActivityParams{ThreadID: t.id, At: now, Expected: &last.EntryID, Recovering: 1})
+				if err != nil {
+					return nil, err
+				}
+			}
 			return nil, q.ForgetThreadRecovery(ctx, t.id)
 		}
 		return nil, nil

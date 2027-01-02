@@ -3944,6 +3944,24 @@ func (e LinkedRepoState) Valid() bool {
 	}
 }
 
+// Defines values for LoginRecoveryDecisionAction.
+const (
+	LoginRecoveryContinue LoginRecoveryDecisionAction = "continue"
+	LoginRecoveryDismiss  LoginRecoveryDecisionAction = "dismiss"
+)
+
+// Valid indicates whether the value is a known member of the LoginRecoveryDecisionAction enum.
+func (e LoginRecoveryDecisionAction) Valid() bool {
+	switch e {
+	case LoginRecoveryContinue:
+		return true
+	case LoginRecoveryDismiss:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MainMessageSource.
 const (
 	MainMessageSourceFallback MainMessageSource = "fallback"
@@ -7792,18 +7810,24 @@ func (e ThreadPullState) Valid() bool {
 
 // Defines values for ThreadRecoveryActions.
 const (
-	RecoveryChangeRole  ThreadRecoveryActions = "change_role"
-	RecoveryLogin       ThreadRecoveryActions = "login"
-	RecoveryRetry       ThreadRecoveryActions = "retry"
-	RecoverySettings    ThreadRecoveryActions = "settings"
-	RecoveryStopWaiting ThreadRecoveryActions = "stop_waiting"
-	RecoveryWait        ThreadRecoveryActions = "wait"
+	RecoveryChangeRole      ThreadRecoveryActions = "change_role"
+	RecoveryContinue        ThreadRecoveryActions = "continue"
+	RecoveryLogin           ThreadRecoveryActions = "login"
+	RecoveryRetry           ThreadRecoveryActions = "retry"
+	RecoverySettings        ThreadRecoveryActions = "settings"
+	RecoveryStopWaiting     ThreadRecoveryActions = "stop_waiting"
+	RecoveryViewBudget      ThreadRecoveryActions = "view_budget"
+	RecoveryViewEnvironment ThreadRecoveryActions = "view_environment"
+	RecoveryViewPrevious    ThreadRecoveryActions = "view_previous"
+	RecoveryWait            ThreadRecoveryActions = "wait"
 )
 
 // Valid indicates whether the value is a known member of the ThreadRecoveryActions enum.
 func (e ThreadRecoveryActions) Valid() bool {
 	switch e {
 	case RecoveryChangeRole:
+		return true
+	case RecoveryContinue:
 		return true
 	case RecoveryLogin:
 		return true
@@ -7812,6 +7836,12 @@ func (e ThreadRecoveryActions) Valid() bool {
 	case RecoverySettings:
 		return true
 	case RecoveryStopWaiting:
+		return true
+	case RecoveryViewBudget:
+		return true
+	case RecoveryViewEnvironment:
+		return true
+	case RecoveryViewPrevious:
 		return true
 	case RecoveryWait:
 		return true
@@ -18575,6 +18605,26 @@ type LinkedRepo struct {
 // LinkedRepoState defines model for LinkedRepo.State.
 type LinkedRepoState string
 
+// LoginRecovery defines model for LoginRecovery.
+type LoginRecovery struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+	ThreadID string `json:"threadId"`
+
+	// Title 仅列表返回，操作时不需要
+	Title *string `json:"title,omitempty"`
+}
+
+// LoginRecoveryDecision defines model for LoginRecoveryDecision.
+type LoginRecoveryDecision struct {
+	Action   LoginRecoveryDecisionAction `json:"action"`
+	Items    []LoginRecovery             `json:"items"`
+	Provider string                      `json:"provider"`
+}
+
+// LoginRecoveryDecisionAction defines model for LoginRecoveryDecision.Action.
+type LoginRecoveryDecisionAction string
+
 // MainMessage 主线里发给主人的一条消息（M41）
 type MainMessage struct {
 	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text`
@@ -19282,6 +19332,9 @@ type Notification struct {
 
 	// ReadAt UTC 毫秒时间戳
 	ReadAt *TimestampMs `json:"readAt,omitempty"`
+
+	// Recovery 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。
+	Recovery *RecoveryNotice `json:"recovery,omitempty"`
 
 	// Request 仅未解决、属于线程的 agent 提问（`ask` / `askDialog` / `input` / `editor`，以及 ask 工具的表单）：原始 `extension_ui_request`，
 	// 几题连着问、多选、带说明的选项都能据此在对话以外作答（WS `ui.response`，不要求订阅该线程）。审批与确认不带；超过 64 KiB 的省略，
@@ -24050,6 +24103,16 @@ type RecoveryCodes struct {
 	RecoveryCodes []string `json:"recoveryCodes"`
 }
 
+// RecoveryNotice 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。
+type RecoveryNotice struct {
+	Count  int    `json:"count"`
+	Phase  string `json:"phase"`
+	Reason string `json:"reason"`
+
+	// ResumeAt UTC 毫秒时间戳
+	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
+}
+
 // RelayQuota defines model for RelayQuota.
 type RelayQuota struct {
 	// Bindings 主人选过的「给哪些模型用」：账号的键 → 选项。选项是 `*`（全部）、`brand:<厂家>` 或 `model:<模型 id>`。没选过的账号不在里面，由页面自动对
@@ -25015,6 +25078,9 @@ type Schedule struct {
 	Prompt    string     `json:"prompt"`
 	Provider  *string    `json:"provider,omitempty"`
 
+	// QuotaWait 一次性定时已到期但在等额度；内部检查时间不是预计运行时间。
+	QuotaWait *ScheduleQuotaWait `json:"quotaWait,omitempty"`
+
 	// Rev 定义版本：定义被替换、暂停 / 恢复、自动暂停或自动结束时 +1；按时触发不变。编辑后保存时作为 `ifRev` 带回
 	Rev int64 `json:"rev"`
 
@@ -25175,6 +25241,15 @@ type SchedulePausedReason string
 // SchedulePreview defines model for SchedulePreview.
 type SchedulePreview struct {
 	Next []TimestampMs `json:"next"`
+}
+
+// ScheduleQuotaWait 一次性定时已到期但在等额度；内部检查时间不是预计运行时间。
+type ScheduleQuotaWait struct {
+	// Reason quota 等额度，credential_unknown 更换凭据后还没读到额度
+	Reason string `json:"reason"`
+
+	// ResumeAt UTC 毫秒时间戳
+	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`
 }
 
 // ScheduleRun defines model for ScheduleRun.
@@ -27010,6 +27085,9 @@ type ThreadScheduleSummary struct {
 
 	// NextRunAt UTC 毫秒时间戳
 	NextRunAt *TimestampMs `json:"nextRunAt,omitempty"`
+
+	// QuotaWait 一次性定时已到期但在等额度；内部检查时间不是预计运行时间。
+	QuotaWait *ScheduleQuotaWait `json:"quotaWait,omitempty"`
 }
 
 // ThreadShare defines model for ThreadShare.
@@ -30702,6 +30780,11 @@ type GetQuotaStatusParams struct {
 	Model string `form:"model" json:"model"`
 }
 
+// ListLoginRecoveriesParams defines parameters for ListLoginRecoveries.
+type ListLoginRecoveriesParams struct {
+	Provider string `form:"provider" json:"provider"`
+}
+
 // ListRoomsParams defines parameters for ListRooms.
 type ListRoomsParams struct {
 	// Archived 真 = 只列已归档的房间
@@ -31682,6 +31765,9 @@ type OpenPublicShareViewFrameJSONRequestBody = ViewFrameRequest
 
 // CreatePushSubscriptionJSONRequestBody defines body for CreatePushSubscription for application/json ContentType.
 type CreatePushSubscriptionJSONRequestBody = PushSubscriptionInput
+
+// DecideLoginRecoveriesJSONRequestBody defines body for DecideLoginRecoveries for application/json ContentType.
+type DecideLoginRecoveriesJSONRequestBody = LoginRecoveryDecision
 
 // PutRelayQuotaJSONRequestBody defines body for PutRelayQuota for application/json ContentType.
 type PutRelayQuotaJSONRequestBody = RelayQuotaUpdate
@@ -36998,6 +37084,12 @@ type ServerInterface interface {
 	// GetQuotaStatus 某个模型现在用的订阅额度用完没有、几点恢复
 	// (GET /api/v1/quota-status)
 	GetQuotaStatus(w http.ResponseWriter, r *http.Request, params GetQuotaStatusParams)
+	// ListLoginRecoveries 登录成功后，列出本供应商尚未确认是否继续的工作线程
+	// (GET /api/v1/recovery/login)
+	ListLoginRecoveries(w http.ResponseWriter, r *http.Request, params ListLoginRecoveriesParams)
+	// DecideLoginRecoveries 继续所选工作线程或不再提示这一批；单条操作也使用本接口
+	// (POST /api/v1/recovery/login)
+	DecideLoginRecoveries(w http.ResponseWriter, r *http.Request)
 	// GetRelayQuotas models.yml 里各供应商（反代）的订阅额度与来源
 	// (GET /api/v1/relay-quotas)
 	GetRelayQuotas(w http.ResponseWriter, r *http.Request)
@@ -40679,6 +40771,18 @@ func (_ Unimplemented) GetVapidKey(w http.ResponseWriter, r *http.Request) {
 // GetQuotaStatus 某个模型现在用的订阅额度用完没有、几点恢复
 // (GET /api/v1/quota-status)
 func (_ Unimplemented) GetQuotaStatus(w http.ResponseWriter, r *http.Request, params GetQuotaStatusParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListLoginRecoveries 登录成功后，列出本供应商尚未确认是否继续的工作线程
+// (GET /api/v1/recovery/login)
+func (_ Unimplemented) ListLoginRecoveries(w http.ResponseWriter, r *http.Request, params ListLoginRecoveriesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DecideLoginRecoveries 继续所选工作线程或不再提示这一批；单条操作也使用本接口
+// (POST /api/v1/recovery/login)
+func (_ Unimplemented) DecideLoginRecoveries(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -57402,6 +57506,53 @@ func (siw *ServerInterfaceWrapper) GetQuotaStatus(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListLoginRecoveries operation middleware
+func (siw *ServerInterfaceWrapper) ListLoginRecoveries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListLoginRecoveriesParams
+
+	// ------------- Required query parameter "provider" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "provider", r.URL.Query(), &params.Provider, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "provider"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLoginRecoveries(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DecideLoginRecoveries operation middleware
+func (siw *ServerInterfaceWrapper) DecideLoginRecoveries(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideLoginRecoveries(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetRelayQuotas operation middleware
 func (siw *ServerInterfaceWrapper) GetRelayQuotas(w http.ResponseWriter, r *http.Request) {
 
@@ -64527,6 +64678,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/api/v1/threads/{id}", wrapper.UpdateThread)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/recovery/login", wrapper.ListLoginRecoveries)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/recovery/login", wrapper.DecideLoginRecoveries)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/api/v1/threads/{id}/recovery/stop", wrapper.StopThreadRecovery)

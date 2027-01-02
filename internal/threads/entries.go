@@ -513,13 +513,7 @@ func (s *Service) ingestLocked(ctx context.Context, t *thread, orbID string, p a
 	if s.afterIngestCommit != nil {
 		s.afterIngestCommit()
 	}
-	if len(groupStopped) > 0 {
-		s.go_(func(ctx context.Context) {
-			for _, id := range groupStopped {
-				s.publishParent(ctx, id)
-			}
-		})
-	}
+	s.publishRecoveries(groupStopped)
 	if checking != nil && !recoveryBusy(t) {
 		s.go_(func(ctx context.Context) {
 			r := db.ThreadRecovery{ThreadID: t.id, ID: checking.ID, Revision: 1, File: checking.File, EntryID: checking.EntryID, Provider: checking.Provider, Model: checking.Model, Since: checking.Since}

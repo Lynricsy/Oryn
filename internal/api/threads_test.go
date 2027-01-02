@@ -109,6 +109,48 @@ func (e *threadsEnv) do(method, path string, body any) (int, []byte) {
 	return resp.StatusCode, b
 }
 
+func TestLoginRecoveryAPI(t *testing.T) {
+	e := newThreadsEnvWith(t, threads.Config{RecoveryQuota: quota.New(quota.Config{})})
+	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})
+	const id = "T-0193a1b2-0000-7000-8000-00000000a004"
+	_, err := e.st.DB.Exec(`INSERT INTO threads(id,title,state_changed_at,session_dir,created_at,updated_at) VALUES (?,'待确认',1,'t',1,1)`, id)
+	require.NoError(t, err)
+	_, err = e.st.DB.Exec(`INSERT INTO thread_recoveries(thread_id,id,file,entry_id,provider,model,phase,reason,since) VALUES (?,'rec','m','f','lab','m','stopped','signed_out',1)`, id)
+	require.NoError(t, err)
+	req := func(p auth.Principal, body string, want int) string {
+		t.Helper()
+		method, url := "GET", "/api/v1/recovery/login?provider=lab"
+		if body != "" {
+			method, url = "POST", "/api/v1/recovery/login"
+		}
+		r := httptest.NewRequestWithContext(auth.WithPrincipal(t.Context(), p), method, url, bytes.NewBufferString(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, want, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	dev := auth.Principal{Kind: auth.KindDevice, ID: "dev_x"}
+	const item = `{"threadId":"` + id + `","id":"rec","revision":2}`
+	const yes = `{"provider":"lab","action":"continue","items":[` + item + `]}`
+	for _, p := range []auth.Principal{{Kind: auth.KindAssistant}, {Kind: auth.KindWeb, Recovery: true}} {
+		req(p, "", 403)
+		req(p, yes, 403)
+	}
+	require.JSONEq(t, `[]`, req(dev, "", 200))
+	e.svc.RecoveryCredentials("lab", false, true)
+	var cards []apigen.LoginRecovery
+	require.NoError(t, json.Unmarshal([]byte(req(dev, "", 200)), &cards))
+	require.Len(t, cards, 1)
+	require.Equal(t, "待确认", *cards[0].Title)
+	req(dev, `{"provider":"lab","action":"continue","items":[`+item+`,`+item+`]}`, 400)
+	req(dev, `{"provider":"lab","action":"dismiss","items":[]}`, 400)
+	require.JSONEq(t, `["`+id+`"]`, req(dev, `{"provider":"wrong","action":"continue","items":[`+item+`]}`, 200))
+	require.JSONEq(t, `[]`, req(dev, yes, 200))
+	require.JSONEq(t, `["`+id+`"]`, req(dev, yes, 200))
+	require.JSONEq(t, `[]`, req(dev, "", 200))
+}
+
 func TestStopThreadRecovery(t *testing.T) {
 	e := newThreadsEnvWith(t, threads.Config{RecoveryQuota: quota.New(quota.Config{})})
 	router := api.NewRouter(&api.Server{Threads: &api.ThreadsDeps{Service: e.svc}})

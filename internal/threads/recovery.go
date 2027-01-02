@@ -138,12 +138,18 @@ func (s *Service) StopWaitingRecovery(ctx context.Context, id string, req apigen
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	n, err := s.st.Q.StopWaitingRecovery(ctx, db.StopWaitingRecoveryParams{ThreadID: id, ID: req.ID, Revision: req.Revision})
+	err = s.st.Tx(ctx, func(q *db.Queries) error {
+		n, err := q.StopWaitingRecovery(ctx, db.StopWaitingRecoveryParams{ThreadID: id, ID: req.ID, Revision: req.Revision})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errf(CodeRecoveryChanged, "等待已变化或已发出，请刷新后操作；正在执行的回合请使用停止")
+		}
+		return t.cancelWaitingResult(ctx, q)
+	})
 	if err != nil {
 		return err
-	}
-	if n == 0 {
-		return errf(CodeRecoveryChanged, "等待已变化或已发出，请刷新后操作；正在执行的回合请使用停止")
 	}
 	s.publish(ctx, id)
 	return nil
@@ -164,7 +170,7 @@ func quotaWaiting(r db.ThreadRecovery, now int64) error {
 	if r.ResumeAt != nil && *r.ResumeAt > now {
 		when = time.UnixMilli(*r.ResumeAt).UTC().Format(time.RFC3339)
 	}
-	return errf(CodeQuotaWaiting, "线程正在等额度，消息未受理。预计接着跑的时间："+when)
+	return errf(CodeQuotaWaiting, "线程正在等额度，消息未受理。预计接着做的时间："+when)
 }
 
 // 受理边界：同步检查已通过，尚未排队或写出。自动输入不能抢占；主人取代这一代等待。
@@ -190,7 +196,7 @@ func (s *Service) admitRecoveryLocked(ctx context.Context, t *thread, p *pending
 		}
 		return nil
 	}
-	if err := q.ForgetThreadRecovery(ctx, t.id); err != nil {
+	if err := s.cancelRecoveryLocked(ctx, t, q); err != nil {
 		return err
 	}
 	p.tookOver = true
@@ -210,7 +216,7 @@ func (s *Service) stopRecoveryLocked(ctx context.Context, t *thread, typ string,
 	if r.DueAt == nil {
 		return false, nil
 	}
-	if err := s.st.Q.ForgetThreadRecovery(ctx, t.id); err != nil {
+	if err := s.cancelRecoveryLocked(ctx, t, s.st.Q); err != nil {
 		return false, err
 	}
 	s.publish(ctx, t.id)
@@ -250,10 +256,27 @@ func recoverySummary(r db.ThreadRecovery) *apigen.ThreadRecovery {
 	switch {
 	case r.SentAt != nil && v.Phase == apigen.RecoveryResuming:
 		v.Actions = []apigen.ThreadRecoveryActions{}
+	case v.Phase == apigen.RecoveryResuming || v.Phase == apigen.RecoveryWaiting && r.Reason == "wake_failed":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting}
+		if r.Reason == "wake_failed" {
+			v.CheckAt = r.DueAt
+		}
 	case v.Phase != apigen.RecoveryStopped:
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryStopWaiting, apigen.RecoveryChangeRole}
+	case r.Reason == "login_ready" || r.Reason == "login_dismissed":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryContinue, apigen.RecoveryChangeRole}
 	case r.Reason == "signed_out":
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryLogin, apigen.RecoveryChangeRole}
+	case r.Reason == "budget":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryViewBudget}
+	case r.Reason == "wake_failed" || r.Reason == "workspace_changed" || r.Reason == "manual_stop":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryViewEnvironment}
+	case r.Reason == "unsafe_retry":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryViewPrevious, apigen.RecoveryRetry}
+	case r.Reason == "delivery_unknown":
+		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoveryRetry}
+	case r.Reason == "archived":
+		v.Actions = []apigen.ThreadRecoveryActions{}
 	case r.Reason == "unreadable":
 		v.Actions = []apigen.ThreadRecoveryActions{apigen.RecoverySettings, apigen.RecoveryChangeRole}
 	case r.Reason == "weekly" || r.Reason == "too_late":

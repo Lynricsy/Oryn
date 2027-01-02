@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/crosscheck"
@@ -383,6 +384,59 @@ func (s *Server) UpdateThread(w http.ResponseWriter, r *http.Request, id apigen.
 		return
 	}
 	WriteJSON(w, http.StatusOK, t)
+}
+
+// ListLoginRecoveries 只向主人列出本次授权后待选择的任务。
+func (s *Server) ListLoginRecoveries(w http.ResponseWriter, r *http.Request, params apigen.ListLoginRecoveriesParams) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(params.Provider) == "" {
+		WriteError(w, 400, "invalid_request", "provider")
+		return
+	}
+	out, err := svc.ListLoginRecoveries(r.Context(), params.Provider)
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, 200, out)
+}
+
+func (s *Server) DecideLoginRecoveries(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerClient(w, r) {
+		return
+	}
+	svc, ok := s.threadsSvc(w)
+	if !ok {
+		return
+	}
+	var in apigen.LoginRecoveryDecision
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Provider) == "" || !in.Action.Valid() || len(in.Items) == 0 {
+		WriteError(w, 400, "invalid_request", "provider, action, items")
+		return
+	}
+	seen := make(map[string]bool, len(in.Items))
+	for _, item := range in.Items {
+		if item.ThreadID == "" || item.ID == "" || item.Revision < 1 || seen[item.ThreadID] {
+			WriteError(w, 400, "invalid_request", "items")
+			return
+		}
+		seen[item.ThreadID] = true
+	}
+	out, err := svc.DecideLoginRecoveries(r.Context(), in)
+	if err != nil {
+		writeThreadErr(w, err)
+		return
+	}
+	WriteJSON(w, 200, out)
 }
 
 // StopThreadRecovery 只撤销未发出的额度等待。

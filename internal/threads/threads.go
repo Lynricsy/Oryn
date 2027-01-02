@@ -624,6 +624,7 @@ func (s *Service) boxThreadsChanged() {
 
 // threadRetired 通知线程已归档或删除（M30：销毁它名下的沙箱；Config.ThreadRetired 为 nil 时无操作）。
 func (s *Service) threadRetired(id string, deleted bool) {
+	s.recoveryVersions.Delete(id)
 	if h := s.heldAnswers.Load(); h != nil {
 		h.reconcile(id)
 	}
@@ -847,8 +848,9 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		return nil, err
 	}
 	schedules := make(map[string]*apigen.ThreadScheduleSummary, len(schedRows))
+	scheduleNow := s.now()
 	for _, r := range schedRows {
-		schedules[r.ThreadID] = &apigen.ThreadScheduleSummary{Enabled: r.Enabled, NextRunAt: r.NextRunAt}
+		schedules[r.ThreadID] = scheduleSummary(r.Enabled, r.NextRunAt, ScheduleWait(r.QuotaPending, r.QuotaResumeAt, r.QuotaReason, scheduleNow))
 	}
 	pullRows, err := rq.ListThreadPullSummaries(ctx)
 	if err != nil {

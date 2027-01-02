@@ -37,8 +37,9 @@ type Login struct {
 
 // 同一份凭据库一次只允许一个写操作。只保留最近一次登录的快照供轮询。
 type logins struct {
-	command func(context.Context) (*exec.Cmd, error)
-	changed func()
+	command     func(context.Context) (*exec.Cmd, error)
+	changed     func()
+	credentials func(provider string, key, login bool)
 
 	mu     sync.Mutex
 	closed bool
@@ -232,6 +233,9 @@ func (l *logins) start(ctx context.Context, ttl time.Duration, cmd loginCommand)
 		if err == nil {
 			if l.changed != nil {
 				l.changed()
+			}
+			if l.credentials != nil && (cmd.Type == "login" || cmd.Type == "set_api_key") {
+				l.credentials(AccountProvider(cmd.Provider), cmd.Type == "set_api_key", cmd.Type == "login")
 			}
 		} else if ctx.Err() != nil {
 			err = ctx.Err()

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/store/db"
 	"github.com/Lynricsy/Oryn/internal/threads"
 )
@@ -97,6 +98,151 @@ func TestQuotaWaitingOnce(t *testing.T) {
 			assert.Equal(t, runCompleted, f.runs(id)[0].Status)
 		})
 	}
+}
+
+func TestQuotaOnceSilentRechecks(t *testing.T) {
+	f := newFixture(t)
+	th := f.thread()
+	id := f.quotaOnce(th, false)
+	waiting, err := f.s.Get(f.ctx, id)
+	require.NoError(t, err)
+	f.takeChanges()
+	published := len(f.th.published)
+	for range 60 {
+		f.advanceTick(time.Minute)
+	}
+	assert.Empty(t, f.takeChanges(), "内部复查不刷新定时页面")
+	assert.Len(t, f.th.published, published, "不重复发布线程")
+	after, err := f.s.Get(f.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, waiting, after, "复查时间不外露，也不改变更新时间")
+	assert.Nil(t, after.NextRunAt)
+	assert.Empty(t, f.th.Delivers())
+	require.Len(t, f.runs(id), 1)
+
+	f.exec(`UPDATE thread_recoveries SET phase = 'stopped', reason = 'timeout', due_at = NULL WHERE thread_id = ?`, th)
+	f.advanceTick(time.Minute)
+	assert.Equal(t, []string{id}, f.takeChanges())
+	assert.Len(t, f.th.published, published+1)
+	assert.False(t, f.sched(id).Enabled)
+	assert.Contains(t, deref(f.runs(id)[0].Error), "timeout")
+}
+
+func TestQuotaOnceRecoveryUpdates(t *testing.T) {
+	f := newFixture(t)
+	th := f.thread()
+	id := f.quotaOnce(th, false)
+	f.takeChanges()
+	published := len(f.th.published)
+	check := func(reason string, resume *int64) {
+		t.Helper()
+		sc, err := f.s.GetByThread(f.ctx, th)
+		require.NoError(t, err)
+		assert.Nil(t, sc.NextRunAt)
+		assert.Equal(t, &apigen.ScheduleQuotaWait{Reason: reason, ResumeAt: resume}, sc.QuotaWait)
+	}
+	check("quota", nil)
+
+	// 主动重读可能早于下一次复查；线程摘要由恢复观察者的发布方刷新。
+	refresh := func() {
+		t.Helper()
+		f.s.RecoveryChanged(th)
+		f.s.RecoveryChanged(th)
+		f.process()
+		assert.Equal(t, []string{id}, f.takeChanges())
+		assert.Len(t, f.th.published, published)
+	}
+	at := f.clock.Now().Add(time.Hour).UnixMilli()
+	f.exec(`UPDATE thread_recoveries SET resume_at = ? WHERE thread_id = ?`, at, th)
+	refresh()
+	check("quota", &at)
+	f.s = f.newService()
+	f.s.recover(f.ctx)
+	f.s.RecoveryChanged(th)
+	f.process()
+	assert.Empty(t, f.takeChanges(), "重启后同样的恢复信息不重复推送")
+
+	at = f.clock.Now().Add(2 * time.Minute).UnixMilli()
+	f.exec(`UPDATE thread_recoveries SET resume_at = ? WHERE thread_id = ?`, at, th)
+	refresh()
+	check("quota", &at)
+	f.exec(`UPDATE thread_recoveries SET reason = 'credential_unknown' WHERE thread_id = ?`, th)
+	refresh()
+	check("credential_unknown", &at)
+	f.advanceTick(time.Minute)
+	assert.Empty(t, f.takeChanges())
+	f.advanceTick(time.Minute)
+	check("credential_unknown", nil)
+	assert.Equal(t, []string{id}, f.takeChanges())
+	assert.Len(t, f.th.published, published+1, "时间自然过期需要更新线程摘要")
+	f.advanceTick(time.Minute)
+	assert.Empty(t, f.takeChanges())
+	assert.Empty(t, f.th.Delivers())
+
+	stopped, err := f.s.SetEnabled(f.ctx, id, false)
+	require.NoError(t, err)
+	assert.Nil(t, stopped.QuotaWait)
+	assert.Equal(t, []string{id}, f.takeChanges())
+	f.s.RecoveryChanged(th)
+	f.advanceTick(time.Hour)
+	assert.Empty(t, f.takeChanges())
+	assert.Empty(t, f.th.Delivers())
+}
+
+func TestQuotaOnceManualDoesNotHideWait(t *testing.T) {
+	f := newFixture(t)
+	th := f.thread()
+	id := f.quotaOnce(th, true)
+	f.clock.Advance(time.Second)
+	f.th.deliverErr = &threads.Error{Code: threads.CodeQuotaWaiting}
+	f.takeChanges()
+	run, err := f.s.RunNow(f.ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, runSkipped, string(run.Status))
+	assert.Contains(t, f.takeChanges(), id)
+	sc, err := f.s.Get(f.ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, sc.LastRun)
+	assert.Equal(t, run.ID, sc.LastRun.ID)
+	assert.Equal(t, &apigen.ScheduleQuotaWait{Reason: "quota"}, sc.QuotaWait)
+	assert.Nil(t, sc.NextRunAt)
+	f.advanceTick(time.Minute)
+	assert.Empty(t, f.takeChanges())
+
+	// 改到未来后，旧的自动跳过和手动跳过都不算新定时待补。
+	at := f.clock.Now().Add(time.Hour).UnixMilli()
+	next := f.putThread(th, Input{Kind: KindOnce, At: &at, Prompt: "改到以后"})
+	assert.Nil(t, next.QuotaWait)
+	assert.Equal(t, &at, next.NextRunAt)
+	f.takeChanges()
+	f.s.RecoveryChanged(th)
+	f.advanceTick(time.Minute)
+	assert.Empty(t, f.takeChanges())
+	assert.Empty(t, f.th.Delivers())
+}
+
+func TestQuotaOnceStoppedBeforeRearm(t *testing.T) {
+	f := newFixture(t)
+	th := f.thread()
+	at := f.clock.Now().Add(time.Minute).UnixMilli()
+	sc := f.putThread(th, Input{Kind: KindOnce, At: &at, Prompt: "p"})
+	// 投递被拒绝后，恢复可能先于定时重新排队而停止。旧时间不能再作为通知基准。
+	f.waitQuota(th)
+	f.exec(`UPDATE thread_recoveries SET phase = 'stopped', reason = 'manual_stop', due_at = NULL, resume_at = ? WHERE thread_id = ?`,
+		f.clock.Now().Add(time.Hour).UnixMilli(), th)
+	f.th.deliverErr = &threads.Error{Code: threads.CodeQuotaWaiting}
+	f.advanceTick(time.Minute)
+	waiting, err := f.s.Get(f.ctx, sc.ID)
+	require.NoError(t, err)
+	require.Equal(t, &apigen.ScheduleQuotaWait{Reason: "quota"}, waiting.QuotaWait)
+	f.takeChanges()
+	f.s.RecoveryChanged(th)
+	f.process()
+	assert.Empty(t, f.takeChanges(), "已停登记里的旧时间不影响待补信息")
+	f.advanceTick(time.Minute)
+	assert.Equal(t, []string{sc.ID}, f.takeChanges())
+	assert.False(t, f.sched(sc.ID).Enabled)
+	assert.Contains(t, deref(f.runs(sc.ID)[0].Error), "manual_stop")
 }
 
 func TestQuotaWaitingOnceManualCompletion(t *testing.T) {

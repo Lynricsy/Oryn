@@ -273,6 +273,7 @@ func (a *agentConn) close() {
 type pendingCmd struct {
 	cmdType                 string
 	checkRecovery, tookOver bool
+	credentialProvider      string
 	// aside 为真表示这次写给 Core 的是旁问（asides.go）。
 	aside bool
 	// taggedSha 是带标签的投递写出时正文的摘要（见 markTaggedLocked）。
@@ -1815,6 +1816,11 @@ func (s *Service) onResponse(ctx context.Context, t *thread, env omprpc.Envelope
 	}
 	local := false
 	switch p.cmdType {
+	case "set_session_oauth_account":
+		var result struct{ Changed bool }
+		if r.Success && p.credentialProvider != "" && json.Unmarshal(r.Data, &result) == nil && result.Changed {
+			s.RecoveryCredentials(p.credentialProvider, false, false)
+		}
 	case "switch_leaf":
 		// Core 的应答在叶子为 null（回退到了根上的用户消息之前）时省略 activeLeafId：成功、未取消、也不是要求先重开
 		// ask 的应答（reopenAsk，叶子没动）时，缺省即是明确的空分支
@@ -2760,6 +2766,11 @@ func (s *Service) command(ctx context.Context, threadID string, frame json.RawMe
 		s.abortReclaim(ctx, s.threadOrb(t))
 	}
 	t.mu.Lock()
+	if s.RecoveryEnabled() && origin == originUser && cmdType == "set_session_oauth_account" {
+		if model := parseModel(t.model); model != nil {
+			p.credentialProvider = model.Provider
+		}
+	}
 	var hold bool
 	var restore string
 	if t.orbID == "" {

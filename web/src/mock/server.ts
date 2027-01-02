@@ -1838,6 +1838,22 @@ export class MockServer {
 				(globalThis as { __orynMock?: MockServer }).__orynMock = this;
 			const phase = globalThis.localStorage?.getItem("oryn.mock.recovery");
 			const demo = this.threads.get(MAIN_THREAD);
+			if (demo && phase === "login_ready") {
+				demo.state = "error";
+				demo.recovery = {
+					id: "rec_login",
+					revision: 1,
+					phase: "stopped",
+					reason: phase,
+					provider: demo.model?.provider ?? "demo",
+					model: demo.model?.id ?? "demo",
+					since: Date.now(),
+					attempt: 0,
+					maxAttempts: 3,
+					wakeAttempts: 0,
+					actions: ["continue", "change_role"],
+				};
+			}
 			if (demo && (phase === "waiting" || phase === "stopped")) {
 				const since = Date.now();
 				const resumeAt =
@@ -3796,6 +3812,95 @@ export class MockServer {
 				this.projectTodos.link(String(b.projectId), todoId, thread.id);
 			}
 			return res;
+		}
+		if (p === "recovery/login" && m === "GET") {
+			const provider = url.searchParams.get("provider");
+			if (!provider?.trim())
+				return json({ code: "invalid_request", message: "provider" }, 400);
+			return json(
+				Array.from(this.threads.values()).flatMap((t) => {
+					const r = t.recovery;
+					return !t.archivedAt &&
+						r?.provider === provider &&
+						r.reason === "login_ready"
+						? [
+								{
+									threadId: t.id,
+									id: r.id,
+									revision: r.revision,
+									title: t.title,
+								},
+							]
+						: [];
+				}),
+			);
+		}
+		if (p === "recovery/login" && m === "POST") {
+			const { provider, action, items } = await body();
+			const bad = () =>
+				json({ code: "invalid_request", message: "items" }, 400);
+			if (
+				typeof provider !== "string" ||
+				!provider.trim() ||
+				(action !== "continue" && action !== "dismiss") ||
+				!Array.isArray(items) ||
+				!items.length
+			)
+				return bad();
+			const seen = new Set<string>();
+			for (const item of items) {
+				if (
+					!item ||
+					typeof item.threadId !== "string" ||
+					!item.threadId ||
+					seen.has(item.threadId) ||
+					typeof item.id !== "string" ||
+					!item.id ||
+					!Number.isSafeInteger(item.revision) ||
+					item.revision < 1
+				)
+					return bad();
+				seen.add(item.threadId);
+			}
+			const skipped: string[] = [];
+			for (const { threadId, id, revision } of items) {
+				const t = this.threads.get(threadId);
+				const r = t?.recovery;
+				if (
+					!t ||
+					t.archivedAt ||
+					!r ||
+					r.id !== id ||
+					r.revision !== revision ||
+					r.provider !== provider ||
+					r.phase !== "stopped" ||
+					!(
+						r.reason === "login_ready" ||
+						(action === "continue" && r.reason === "login_dismissed")
+					)
+				) {
+					skipped.push(threadId);
+					continue;
+				}
+				this.upsertThread({
+					...t,
+					recovery:
+						action === "dismiss"
+							? { ...r, revision: revision + 1, reason: "login_dismissed" }
+							: {
+									...r,
+									revision: revision + 1,
+									phase: "waiting",
+									reason: "login_continue",
+									since: Date.now(),
+									checkAt: Date.now(),
+									attempt: 0,
+									wakeAttempts: 0,
+									actions: ["stop_waiting", "change_role"],
+								},
+				});
+			}
+			return json(skipped);
 		}
 		const stopRecovery = /^threads\/([^/]+)\/recovery\/stop$/.exec(p);
 		if (stopRecovery && m === "POST") {

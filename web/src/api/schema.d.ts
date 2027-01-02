@@ -1836,6 +1836,27 @@ export interface paths {
         patch: operations["updateThread"];
         trace?: never;
     };
+    "/api/v1/recovery/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 登录成功后，列出本供应商尚未确认是否继续的工作线程 */
+        get: operations["listLoginRecoveries"];
+        put?: never;
+        /**
+         * 继续所选工作线程或不再提示这一批；单条操作也使用本接口
+         * @description 仅主人可用。全部继续也须提交眼前这批线程及版本。已换代的项目不操作，返回未应用的线程标识。
+         */
+        post: operations["decideLoginRecoveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}/recovery/stop": {
         parameters: {
             query?: never;
@@ -19846,6 +19867,20 @@ export interface components {
             /** @description 嵌套派发时派出它的子 agent 的 id；根上省略 */
             parentSubagentId?: string;
         };
+        LoginRecovery: {
+            threadId: string;
+            id: string;
+            /** Format: int64 */
+            revision: number;
+            /** @description 仅列表返回，操作时不需要 */
+            title?: string;
+        };
+        LoginRecoveryDecision: {
+            provider: string;
+            /** @enum {string} */
+            action: "continue" | "dismiss";
+            items: components["schemas"]["LoginRecovery"][];
+        };
         StopThreadRecoveryRequest: {
             /** @description 当前 Thread.recovery.id */
             id: string;
@@ -19886,7 +19921,7 @@ export interface components {
             wakeAttempts: number;
             wakeReason?: string;
             /** @description 主人可选的操作，未识别的值忽略 */
-            actions: ("stop_waiting" | "change_role" | "login" | "settings" | "retry" | "wait")[];
+            actions: ("stop_waiting" | "change_role" | "login" | "settings" | "retry" | "wait" | "continue" | "view_budget" | "view_environment" | "view_previous")[];
         };
         /**
          * @description `state=error` 的原因（均可 `POST threads/{id}/wake` 重试）：
@@ -20954,9 +20989,16 @@ export interface components {
          * @enum {string}
          */
         ThreadKind: "work" | "space" | "assistant";
+        /** @description 一次性定时已到期但在等额度；内部检查时间不是预计运行时间。 */
+        ScheduleQuotaWait: {
+            /** @description quota 等额度，credential_unknown 更换凭据后还没读到额度 */
+            reason: string;
+            resumeAt?: components["schemas"]["TimestampMs"];
+        };
         /** @description 线程内定时（`mode = thread`）的摘要；完整定义见 `GET threads/{id}/schedule` */
         ThreadScheduleSummary: {
             enabled: boolean;
+            quotaWait?: components["schemas"]["ScheduleQuotaWait"];
             nextRunAt?: components["schemas"]["TimestampMs"];
         };
         /** @description 该线程由「新建线程」定时的第 `run` 次运行创建 */
@@ -21352,6 +21394,7 @@ export interface components {
             /** @description 入站 Webhook；省略 = 没有 */
             webhook?: components["schemas"]["ScheduleWebhook"];
             pausedReason?: components["schemas"]["SchedulePausedReason"];
+            quotaWait?: components["schemas"]["ScheduleQuotaWait"];
             /** @description 省略 = 不会再触发（暂停或已结束） */
             nextRunAt?: components["schemas"]["TimestampMs"];
             lastRunAt?: components["schemas"]["TimestampMs"];
@@ -23042,7 +23085,15 @@ export interface components {
             /** @description 最近一次失败原因（≤500 字符） */
             error?: string;
         };
+        /** @description 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。 */
+        RecoveryNotice: {
+            phase: string;
+            reason: string;
+            count: number;
+            resumeAt?: components["schemas"]["TimestampMs"];
+        };
         Notification: {
+            recovery?: components["schemas"]["RecoveryNotice"];
             id: components["schemas"]["NotificationId"];
             kind: components["schemas"]["NotificationKind"];
             /** @description 所属线程；系统通知（`budget`，以及定时无法建出线程 / 被自动暂停的 `error`）没有线程，省略 */
@@ -29662,6 +29713,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Thread"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listLoginRecoveries: {
+        parameters: {
+            query: {
+                provider: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 仅主人可见。按停下时间排序，不包含凭据。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginRecovery"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideLoginRecoveries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRecoveryDecision"];
+            };
+        };
+        responses: {
+            /** @description 略过的线程标识；空数组表示已全部受理，不保证已送到模型。 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
             default: components["responses"]["Error"];
