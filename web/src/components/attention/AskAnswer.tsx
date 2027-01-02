@@ -49,11 +49,14 @@ const sendsOnEnter = (e: KeyboardEvent) =>
 export function AskQuestions({
 	threadId,
 	ask,
+	eager,
 	busy,
 	send,
 }: {
 	threadId: string;
 	ask: Questions;
+	/** 一出来就把光标放进只能写字的题里；清单里不放，新来的一张会抢走正在写的 */
+	eager: boolean;
 	busy: boolean;
 	send: AskAnswerSend;
 }): ReactNode {
@@ -68,6 +71,7 @@ export function AskQuestions({
 				: (questions[0]?.question ?? ""),
 	});
 	const at = Math.min(draft.step, total - 1);
+	const began = useRef(at);
 	const q = questions[at];
 	const answerOf = (x: AskQuestion, over?: Answered): Answered => {
 		const saved = draft.answers.find((a) => a.id === x.id);
@@ -138,6 +142,7 @@ export function AskQuestions({
 				next={next}
 				busy={busy}
 				last={at === total - 1}
+				eager={eager || at !== began.current}
 				closed={ask.closed === true}
 				{...(ask.dismiss
 					? {
@@ -157,6 +162,7 @@ function Fields({
 	next,
 	busy,
 	last,
+	eager,
 	closed,
 	dismiss,
 }: {
@@ -166,6 +172,7 @@ function Fields({
 	next: (v: Answered) => void;
 	busy: boolean;
 	last: boolean;
+	eager: boolean;
 	closed: boolean;
 	dismiss?: () => void;
 }): ReactNode {
@@ -176,14 +183,14 @@ function Fields({
 	const area = useRef<HTMLTextAreaElement>(null);
 	const asked = useRef(false);
 	useEffect(() => {
-		// 点了「说别的」，或只能写字的：光标进去；触屏上不自己弹键盘
+		// 点了「说别的」，或眼前就这一件、只能写字的：光标进去；触屏上不自己弹键盘
 		if (
 			say &&
-			(asked.current || open) &&
+			(asked.current || (open && eager)) &&
 			window.matchMedia?.("(pointer: fine)").matches
 		)
 			area.current?.focus({ preventScroll: true });
-	}, [say, open]);
+	}, [say, open, eager]);
 	const parts = q.options.map((o) =>
 		optionParts([{ kind: "text", text: o.label }], o.description),
 	);
@@ -340,12 +347,14 @@ export function AskText({
 	threadId,
 	body,
 	title,
+	eager,
 	busy,
 	send,
 }: {
 	threadId: string;
 	body: Extract<AskBody, { is: "text" }>;
 	title: string;
+	eager: boolean;
 	busy: boolean;
 	send: AskAnswerSend;
 }): ReactNode {
@@ -360,9 +369,9 @@ export function AskText({
 	const [see, setSee] = useState(false);
 	const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
 	useEffect(() => {
-		if (window.matchMedia?.("(pointer: fine)").matches)
+		if (eager && window.matchMedia?.("(pointer: fine)").matches)
 			field.current?.focus({ preventScroll: true });
-	}, []);
+	}, [eager]);
 	const ready = empty || value !== "";
 	const submit = () =>
 		send(

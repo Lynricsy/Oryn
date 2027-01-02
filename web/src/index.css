@@ -12,6 +12,8 @@
 @custom-variant dim (&:is(:disabled, [data-dim]));
 /* 答完等着撤回的卡里只有图能点：选项不再有悬停、按下的样子 */
 @custom-variant live (&:not([data-ask-rest] *));
+/* 手机横过来：宽度够得上平板，高度放不下多少 */
+@custom-variant short (@media (max-height: 31.25rem));
 
 /* Nerd Font 符号（omp 标题卡图标等私有区字形）：只覆盖私有区，出现时才下载 */
 @font-face {
