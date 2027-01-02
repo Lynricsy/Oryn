@@ -7,6 +7,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	act,
+	cleanup,
 	fireEvent,
 	render,
 	screen,
@@ -224,6 +225,8 @@ describe("CompactThreadHeader 标题菜单", () => {
 	it("菜单里能「从记忆里忘掉」：先确认，确认后才忘掉当前线程", async () => {
 		mount();
 		fireEvent.click(capsule());
+		expect(item("forgetMemory")).toBeNull();
+		fireEvent.click(item("more") as HTMLButtonElement);
 		const forget = item("forgetMemory");
 		if (!forget) throw new Error("没有「从记忆里忘掉」");
 		const posts = () =>
@@ -241,6 +244,25 @@ describe("CompactThreadHeader 标题菜单", () => {
 		await waitFor(() =>
 			expect(posts()).toEqual([`/api/v1/memory/threads/${A}/forget`]),
 		);
+	});
+
+	it("「更多」里的每一项都直接能点：原生菜单只有一层子页，带子页的放进去会少掉", () => {
+		mount();
+		fireEvent.click(capsule());
+		fireEvent.click(item("more") as HTMLButtonElement);
+		const menu = screen.getByTestId("title-menu");
+		const keys = [...menu.querySelectorAll("[data-menu-key]")].map((e) =>
+			e.getAttribute("data-menu-key"),
+		);
+		expect(keys).toContain("labels");
+		for (const key of keys) {
+			fireEvent.click(item(key as string) as HTMLButtonElement);
+			expect(capsule()).toHaveAttribute("aria-expanded", "false");
+			cleanup();
+			mount();
+			fireEvent.click(capsule());
+			fireEvent.click(item("more") as HTMLButtonElement);
+		}
 	});
 
 	it("菜单选「删除」后取消确认：焦点回到标题胶囊，不掉到 body", async () => {
@@ -325,9 +347,13 @@ describe("CompactThreadHeader iOS 原生页头", () => {
 		expect(title.meta.at(-1)?.icon?.orb).toBe("ready");
 		const groups = title.menu.groups.flat();
 		expect(groups.map((i) => i.id)).toEqual(
-			expect.arrayContaining(["export", "forgetMemory"]),
+			expect.arrayContaining(["questions", "rename", "delete"]),
 		);
-		expect(groups.find((i) => i.id === "link")?.copy).toBe(
+		const more = groups.find((i) => i.id === "more")?.children ?? [];
+		expect(more.map((i) => i.id)).toEqual(
+			expect.arrayContaining(["more/export", "more/forgetMemory"]),
+		);
+		expect(more.find((i) => i.id === "more/link")?.copy).toBe(
 			`${location.origin}/t/${A}`,
 		);
 		// 颜色子项的 label 是 ReactNode：走 native.label 与色点，一项不丢
@@ -401,7 +427,7 @@ describe("CompactThreadHeader iOS 原生页头", () => {
 			configurable: true,
 		});
 		mountNative();
-		act(() => part("title").onSelect("link"));
+		act(() => part("title").onSelect("more/link"));
 		expect(writeText).not.toHaveBeenCalled();
 		// 已归档的线程不能加定时：「定时」禁用
 		act(() => {
@@ -410,9 +436,10 @@ describe("CompactThreadHeader iOS 原生页头", () => {
 		});
 		const schedule = part("title")
 			.menu.groups.flat()
-			.find((i) => i.id === "schedule");
+			.find((i) => i.id === "more")
+			?.children?.find((i) => i.id === "more/schedule");
 		expect(schedule?.disabled).toBe(true);
-		act(() => part("title").onSelect("schedule"));
+		act(() => part("title").onSelect("more/schedule"));
 		expect(screen.queryByRole("dialog")).toBeNull();
 		act(() => part("title").onSelect("color"));
 		act(() => part("title").onSelect("nope/x"));
