@@ -4,6 +4,7 @@ import type { NativeSinkHost } from "./host";
 import {
 	createNativeSink,
 	createSinkScroll,
+	SINK_CANCEL_MS,
 	SINK_REQUEST_MS,
 	SINK_REST_MS,
 	type SinkRest,
@@ -131,11 +132,24 @@ describe("createSinkScroll", () => {
 		const scrollTo = vi.fn();
 		const pull = vi.fn();
 		const commit = vi.fn();
+		/** 等着「画出来」的那一步；`draw()` = 网页画完了这一帧。 */
+		let drawn: (() => void) | null = null;
+		const draw = () => {
+			const cb = drawn;
+			drawn = null;
+			cb?.();
+		};
 		const s = createSinkScroll(
 			{
 				rest: () => state.rest,
 				scrollTo,
 				pull,
+				drawn: (cb) => {
+					drawn = cb;
+					return () => {
+						drawn = null;
+					};
+				},
 				setTimeout: (cb, ms) => setTimeout(cb, ms) as unknown as number,
 				clearTimeout: (id) => clearTimeout(id),
 			},
@@ -147,7 +161,7 @@ describe("createSinkScroll", () => {
 			state.rest = rest;
 			s.scrolled();
 		};
-		return { s, state, scrollTo, pull, commit, scroll };
+		return { s, state, scrollTo, pull, commit, scroll, draw };
 	}
 
 	it("T1 按下、滚到 open、抬起：静止 SINK_REST_MS 后提交 open 恰一次", () => {
@@ -198,6 +212,36 @@ describe("createSinkScroll", () => {
 		expect(commit.mock.calls).toEqual([["closed"]]);
 	});
 
+	it("T4a 原生接管拖动（touchcancel）后，网页忙、滚动晚到：不拉回，按手指滑到的那端提交", () => {
+		const { s, pull, commit, scroll } = setup("open");
+		s.touch(true);
+		s.touch(false, true);
+		vi.advanceTimersByTime(1500);
+		expect(commit).not.toHaveBeenCalled();
+		scroll("closed");
+		expect(pull).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit.mock.calls).toEqual([["closed"]]);
+	});
+
+	it("T4b 接管的是上下滑，根一直没动：过了时限照旧守着，外来位移立即拉回", () => {
+		const { s, pull, scroll } = setup("open");
+		s.touch(true);
+		s.touch(false, true);
+		vi.advanceTimersByTime(SINK_CANCEL_MS);
+		scroll("closed");
+		expect(pull).toHaveBeenCalledWith("open");
+	});
+
+	it("T4c 点一下（touchend）之后的外来位移（焦点带起的滚动）仍立即拉回", () => {
+		const { s, pull, scroll } = setup("closed");
+		s.touch(true);
+		s.touch(false);
+		vi.advanceTimersByTime(SINK_REST_MS);
+		scroll("open");
+		expect(pull).toHaveBeenCalledWith("closed");
+	});
+
 	it("T5 按住停在 open：不提交；抬起后 SINK_REST_MS 提交", () => {
 		const { s, commit, scroll } = setup();
 		s.touch(true);
@@ -208,6 +252,54 @@ describe("createSinkScroll", () => {
 		vi.advanceTimersByTime(SINK_REST_MS);
 		expect(commit.mock.calls).toEqual([["open"]]);
 	});
+
+	it("T5a 请求收起：页面画好之前原生不起步，等多久都不兜底；画好才滑", () => {
+		const { s, scrollTo, commit, scroll, draw } = setup("open");
+		s.request("closed", true);
+		vi.advanceTimersByTime(SINK_REQUEST_MS * 2);
+		expect(scrollTo).not.toHaveBeenCalled();
+		draw();
+		expect(scrollTo.mock.calls).toEqual([["closed", true]]);
+		vi.advanceTimersByTime(SINK_REQUEST_MS);
+		expect(scrollTo).toHaveBeenLastCalledWith("closed", false);
+		scroll("closed");
+		vi.advanceTimersByTime(SINK_REST_MS);
+		expect(commit.mock.calls).toEqual([["closed"]]);
+	});
+
+	it.each(["手指拖走", "又要求打开", "卸载"])(
+		"T5b 收起还在等画面时%s：这次收起作废，不会晚到",
+		(how) => {
+			const { s, scrollTo, draw } = setup("open");
+			s.request("closed", true);
+			if (how === "手指拖走") {
+				s.touch(true);
+				s.touch(false, true);
+			} else if (how === "又要求打开") s.request("open", true);
+			else s.dispose();
+			draw();
+			expect(scrollTo).not.toHaveBeenCalledWith("closed", expect.anything());
+		},
+	);
+
+	it.each(["按着时画好", "抬起后才画好"])(
+		"T5c 收起还在等画面时又点了一下（%s）：抬手后照常收起",
+		(when) => {
+			const { s, scrollTo, commit, scroll, draw } = setup("open");
+			s.request("closed", true);
+			s.touch(true);
+			if (when === "按着时画好") draw();
+			expect(scrollTo).not.toHaveBeenCalled();
+			s.touch(false);
+			draw();
+			expect(scrollTo.mock.calls).toEqual([["closed", true]]);
+			vi.advanceTimersByTime(SINK_REST_MS);
+			expect(commit).not.toHaveBeenCalled();
+			scroll("closed");
+			vi.advanceTimersByTime(SINK_REST_MS);
+			expect(commit.mock.calls).toEqual([["closed"]]);
+		},
+	);
 
 	it("T6 已在目标位且已提交的 request：不调 scrollTo", () => {
 		const { s, scrollTo, commit } = setup("closed");

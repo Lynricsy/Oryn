@@ -1,42 +1,14 @@
 /**
- * 底栏（M9.6）：四项顺序与选中态、点击导航到记住的路径、滑动底板、桌面宽度下点已选中项不动、手机下沉侧栏里
- * 点已选中项收起侧栏而点别的分区不收起；助手项固定「Bots」+ sparkle；助手未读点与断线状态点；
- * iOS 原生底栏（`tone="glass"`）：整份 spec、原生看得见时隐藏网页胶囊（接管但被盖住时胶囊顶上）、原生点击回传、卸载撤栏。
+ * 底栏（M9.6）：四项顺序与选中态、点击导航到记住的路径、滑动底板、点已选中项不动；助手项固定「Bots」+ sparkle；助手未读点与断线状态点。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-	act,
-	fireEvent,
-	render,
-	screen,
-	waitFor,
-	within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Thread } from "../../api/client";
-import { host, type NativeTabBarSpec } from "../../lib/host";
-import type * as NativeTabBarModule from "../../lib/native-tab-bar";
 import { connectionStore, indexStore } from "../../state/stores";
 import { uiStore } from "../../state/ui";
 import { SectionTabBar } from "./SectionTabBar";
-
-const nb = vi.hoisted(() => ({
-	engaged: false,
-	shown: false,
-	bar: {
-		setSpec: vi.fn(),
-	},
-}));
-
-// 换掉控制器实例与钩子，buildTabBarSpec 等其余导出用真的
-vi.mock("../../lib/native-tab-bar", async (importOriginal) => ({
-	...(await importOriginal<typeof NativeTabBarModule>()),
-	hasNativeTabBar: true,
-	nativeTabBar: nb.bar,
-	useNativeTabBarEngaged: () => nb.engaged,
-	useNativeTabBarShown: () => nb.shown,
-}));
 
 function th(id: string, p: Partial<Thread> = {}): Thread {
 	return {
@@ -59,7 +31,7 @@ function Where() {
 	return <span data-testid="where">{loc.pathname + loc.search}</span>;
 }
 
-function mount(path = "/t/T-1", tone: "glass" | "inset" = "inset") {
+function mount(path = "/t/T-1") {
 	const qc = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
@@ -71,7 +43,7 @@ function mount(path = "/t/T-1", tone: "glass" | "inset" = "inset") {
 						path="*"
 						element={
 							<>
-								<SectionTabBar tone={tone} />
+								<SectionTabBar tone="inset" />
 								<Where />
 							</>
 						}
@@ -92,9 +64,6 @@ const where = () => screen.getByTestId("where").textContent;
 const plate = () => screen.getByTestId("section-tabbar-plate");
 
 beforeEach(() => {
-	nb.engaged = false;
-	nb.shown = false;
-	for (const f of Object.values(nb.bar)) f.mockClear();
 	window.innerWidth = 1280;
 	uiStore.setState({ sidebarOpen: false, sectionPaths: {} });
 	connectionStore.setState({ status: "open" });
@@ -102,7 +71,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-	vi.unstubAllGlobals();
 	indexStore.getState().setAll([], 0);
 	window.innerWidth = 1024;
 });
@@ -165,18 +133,6 @@ describe("SectionTabBar", () => {
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 	});
 
-	it("390 宽且侧栏打开：点别的分区不收起，点已选中项收起侧栏", () => {
-		window.innerWidth = 390;
-		uiStore.setState({ sidebarOpen: true });
-		mount("/t/T-1");
-		fireEvent.click(tab("assistant"));
-		expect(where()).toBe("/assistant");
-		expect(uiStore.getState().sidebarOpen).toBe(true);
-		fireEvent.click(tab("assistant"));
-		expect(where()).toBe("/assistant");
-		expect(uiStore.getState().sidebarOpen).toBe(false);
-	});
-
 	it("medium 宽度的推入列里点已选中项不收起侧栏", () => {
 		window.innerWidth = 700;
 		uiStore.setState({ sidebarOpen: true });
@@ -229,152 +185,5 @@ describe("SectionTabBar", () => {
 		const bar = screen.getByTestId("section-tabbar");
 		expect(bar.closest("[data-window-drag]")).toBeNull();
 		expect(bar.querySelector("[data-window-drag]")).toBeNull();
-	});
-});
-
-describe("iOS 原生底栏（tone=glass）", () => {
-	let onTab: ((id: string) => void) | null = null;
-	const lastSpec = () =>
-		nb.bar.setSpec.mock.calls.at(-1)?.[0] as NativeTabBarSpec;
-	const slot = () =>
-		document.querySelector("[data-tabbar-slot]") as HTMLElement;
-
-	beforeEach(() => {
-		// jsdom 不做布局：胶囊量到 {12, 758, 296, 52}
-		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-			left: 12,
-			top: 758,
-			width: 296,
-			height: 52,
-		} as DOMRect);
-		onTab = null;
-		vi.spyOn(host, "onTabBar").mockImplementation((cb) => {
-			onTab = cb;
-			return () => {
-				onTab = null;
-			};
-		});
-	});
-	afterEach(() => {
-		vi.restoreAllMocks();
-		delete document.documentElement.dataset.theme;
-	});
-
-	it("量到非零矩形后 setSpec：四项、矩形、选中随路由；没有角标的项不带 badge", () => {
-		mount("/t/T-1", "glass");
-		const s = lastSpec();
-		expect(s.items.map((i) => [i.id, i.label])).toEqual([
-			["threads", "线程"],
-			["assistant", "Bots"],
-			["projects", "项目"],
-			["more", "更多"],
-		]);
-		expect(s.items.every((i) => !("badge" in i))).toBe(true);
-		expect(s.items[1]?.icon).toEqual({ symbol: "sparkles" });
-		expect(s.selected).toBe("threads");
-		expect(s.frame).toEqual({ x: 12, y: 758, width: 296, height: 52 });
-		expect(s.dark).toBe(false);
-		fireEvent.click(tab("projects"));
-		expect(lastSpec().selected).toBe("projects");
-	});
-
-	it("底部安全区晚到、没有任何通知：原生底栏自己让到手势条上面", () => {
-		vi.useFakeTimers();
-		try {
-			mount("/t/T-1", "glass");
-			expect(lastSpec().frame.y).toBe(758);
-			vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({
-				left: 12,
-				top: 732,
-				width: 296,
-				height: 52,
-			} as DOMRect);
-			act(() => vi.advanceTimersByTime(500));
-			expect(lastSpec().frame.y).toBe(732);
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("助手未读 → accent 角标；断线 → warn，未授权 → err", () => {
-		mount("/t/T-1", "glass");
-		act(() =>
-			indexStore
-				.getState()
-				.upsertThread(th("T-a", { kind: "assistant", unread: true })),
-		);
-		expect(lastSpec().items[1]?.badge).toBe("accent");
-		act(() => connectionStore.setState({ status: "reconnecting" }));
-		expect(lastSpec().items[3]?.badge).toBe("warn");
-		act(() => connectionStore.setState({ status: "unauthorized" }));
-		expect(lastSpec().items[3]?.badge).toBe("err");
-		act(() => connectionStore.setState({ status: "open" }));
-		expect(lastSpec().items[3]).not.toHaveProperty("badge");
-	});
-
-	it("深浅跟随 <html data-theme>", async () => {
-		mount("/t/T-1", "glass");
-		expect(lastSpec().dark).toBe(false);
-		document.documentElement.dataset.theme = "dark";
-		await waitFor(() => expect(lastSpec().dark).toBe(true));
-	});
-
-	it("原生看得见时网页胶囊 opacity-0、不带 glass、对读屏与 Tab 隐藏；仍可命中", () => {
-		nb.engaged = true;
-		nb.shown = true;
-		mount("/t/T-1", "glass");
-		expect(slot().className).toContain("opacity-0");
-		expect(slot().className).not.toContain("glass");
-		expect(slot().className).toContain("pointer-events-auto");
-		expect(slot()).toHaveAttribute("aria-hidden", "true");
-		expect(tab("threads").tabIndex).toBe(-1);
-	});
-
-	it("接管但被菜单、弹层盖住（原生让位）：网页胶囊照常顶上", () => {
-		nb.engaged = true;
-		nb.shown = false;
-		mount("/t/T-1", "glass");
-		expect(slot().className).toContain("glass");
-		expect(slot().className).not.toContain("opacity-0");
-		expect(slot()).not.toHaveAttribute("aria-hidden");
-		expect(tab("threads")).not.toHaveAttribute("tabindex");
-	});
-
-	it("原生没接管时胶囊照常", () => {
-		mount("/t/T-1", "glass");
-		expect(slot().className).toContain("glass");
-		expect(slot()).not.toHaveAttribute("aria-hidden");
-		expect(tab("threads")).not.toHaveAttribute("tabindex");
-	});
-
-	it("原生点击回传：切分区；390 宽侧栏打开时点已选中项收起侧栏；未知 id 忽略", () => {
-		window.innerWidth = 390;
-		uiStore.setState({ sidebarOpen: true });
-		mount("/t/T-1", "glass");
-		act(() => onTab?.("bogus"));
-		expect(where()).toBe("/t/T-1");
-		act(() => onTab?.("assistant"));
-		expect(where()).toBe("/assistant");
-		expect(uiStore.getState().sidebarOpen).toBe(true);
-		act(() => onTab?.("assistant"));
-		expect(uiStore.getState().sidebarOpen).toBe(false);
-	});
-
-	it("卸载时撤掉原生栏并退订点击", () => {
-		const { unmount } = mount("/t/T-1", "glass");
-		expect(onTab).not.toBeNull();
-		unmount();
-		expect(nb.bar.setSpec).toHaveBeenLastCalledWith(null);
-		expect(onTab).toBeNull();
-	});
-
-	it("tone=inset 从不调用 setSpec、不订阅原生点击，原生看得见时也不隐藏胶囊", () => {
-		nb.engaged = true;
-		nb.shown = true;
-		const { unmount } = mount("/t/T-1", "inset");
-		expect(slot().className).toContain("glass");
-		unmount();
-		expect(nb.bar.setSpec).not.toHaveBeenCalled();
-		expect(host.onTabBar).not.toHaveBeenCalled();
 	});
 });

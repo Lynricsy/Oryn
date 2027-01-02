@@ -204,17 +204,13 @@ describe("开关", () => {
 		expect(document.activeElement).toBe(again);
 	});
 
-	it("Esc 与点露出的卡片条关闭；关闭时弹掉历史标记", () => {
+	it("Esc 关闭；关闭时弹掉历史标记", () => {
 		const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
 		mount();
 		act(() => uiStore.getState().setSidebar(true));
 		fireEvent.keyDown(window, { key: "Escape" });
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 		expect(back).toHaveBeenCalledTimes(1);
-		window.history.replaceState(null, "");
-		act(() => uiStore.getState().setSidebar(true));
-		fireEvent.click(screen.getByTestId("sink-close"));
-		expect(uiStore.getState().sidebarOpen).toBe(false);
 		back.mockRestore();
 	});
 
@@ -353,7 +349,7 @@ describe("触摸手势", () => {
 		vi.spyOn(card(), "getBoundingClientRect").mockReturnValue(
 			DOMRect.fromRect({ x: 160, width: 390 }),
 		);
-		const strip = screen.getByTestId("sink-close");
+		const strip = screen.getByTestId("sink-sidebar");
 		touch(strip, "touchStart", 350, 300, 100);
 		touch(strip, "touchMove", 330, 300, 200);
 		expect(Number(card().style.getPropertyValue("--sink-p"))).toBeCloseTo(
@@ -398,7 +394,7 @@ describe("触摸手势", () => {
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 	});
 
-	it("竖向为主交给滚动；打开时在卡片上快速左甩关闭", () => {
+	it("竖向为主交给滚动；打开时在侧栏上快速左甩关闭", () => {
 		mount();
 		touch(card(), "touchStart", 4, 300, 0);
 		const v = touch(card(), "touchMove", 10, 360, 50);
@@ -407,7 +403,7 @@ describe("触摸手势", () => {
 		expect(uiStore.getState().sidebarOpen).toBe(false);
 
 		act(() => uiStore.getState().setSidebar(true));
-		const strip = screen.getByTestId("sink-close");
+		const strip = screen.getByTestId("sink-sidebar");
 		touch(strip, "touchStart", 340, 300, 3000);
 		touch(strip, "touchMove", 320, 300, 3010);
 		touch(strip, "touchMove", 300, 300, 3020);
@@ -614,7 +610,7 @@ describe("iOS 根滚动模式", () => {
 		expect(scrollTo).toHaveBeenLastCalledWith(0, 0);
 	});
 
-	it("sidebarOpen 变真：请求原生平滑滚到打开位，网页自己不滚；变假时途中卡片带 data-dragging，滚到关闭位后去掉", () => {
+	it("sidebarOpen 变真：请求原生平滑滚到打开位，网页自己不滚；变假时途中卡片带 data-dragging，滚到关闭位后去掉", async () => {
 		ns.engaged = true;
 		rootScroll(390);
 		mount();
@@ -625,11 +621,111 @@ describe("iOS 根滚动模式", () => {
 		rootScroll(0);
 		fireEvent.scroll(window);
 		act(() => uiStore.getState().setSidebar(false));
-		expect(ns.sink.show).toHaveBeenLastCalledWith(false, true);
 		expect(card()).toHaveAttribute("data-dragging");
+		await vi.waitFor(() =>
+			expect(ns.sink.show).toHaveBeenLastCalledWith(false, true),
+		);
 		rootScroll(390);
 		fireEvent.scroll(window);
 		expect(card()).not.toHaveAttribute("data-dragging");
+	});
+
+	it("按钮、Esc、返回键收起：页面先画好，原生才起步；手指滑开不算", () => {
+		ns.engaged = true;
+		rootScroll(390);
+		mount();
+		act(() => uiStore.getState().setSidebar(true));
+		rootScroll(0);
+		fireEvent.scroll(window);
+		rootScroll(30);
+		fireEvent.scroll(window);
+		expect(card()).not.toHaveAttribute("data-leaving");
+		rootScroll(0);
+		fireEvent.scroll(window);
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi
+			.spyOn(window, "requestAnimationFrame")
+			.mockImplementation((cb) => frames.push(cb));
+		vi.mocked(ns.sink.show).mockClear();
+		act(() => uiStore.getState().setSidebar(false));
+		expect(card()).toHaveAttribute("data-leaving");
+		frames.splice(0).forEach((cb) => void cb(0));
+		expect(ns.sink.show).not.toHaveBeenCalled();
+		frames.splice(0).forEach((cb) => void cb(16));
+		expect(ns.sink.show).toHaveBeenCalledExactlyOnceWith(false, true);
+		rootScroll(200);
+		fireEvent.scroll(window);
+		expect(card()).toHaveAttribute("data-leaving");
+		rootScroll(390);
+		fireEvent.scroll(window);
+		expect(card()).not.toHaveAttribute("data-leaving");
+		raf.mockRestore();
+	});
+
+	it("收起还没起步时按住拖走：不再收起；只是点一下：照常收起", () => {
+		for (const [x, asked] of [
+			[300, 0],
+			[104, 1],
+		] as const) {
+			ns.sink.show.mockClear();
+			act(() => uiStore.getState().setSidebar(true));
+			rootScroll(0);
+			const frames = new Map<number, FrameRequestCallback>();
+			let frame = 0;
+			const raf = vi
+				.spyOn(window, "requestAnimationFrame")
+				.mockImplementation((cb) => {
+					frames.set(++frame, cb);
+					return frame;
+				});
+			const caf = vi
+				.spyOn(window, "cancelAnimationFrame")
+				.mockImplementation((id) => void frames.delete(id));
+			ns.engaged = true;
+			const view = mount();
+			ns.sink.show.mockClear();
+			act(() => uiStore.getState().setSidebar(false));
+			const at = (clientX: number) => [
+				{ identifier: 0, clientX, clientY: 200 },
+			];
+			fireEvent.touchStart(window, {
+				touches: at(100),
+				changedTouches: at(100),
+			});
+			fireEvent.touchEnd(window, { touches: [], changedTouches: at(x) });
+			for (const [id, cb] of frames) {
+				frames.delete(id);
+				cb(0);
+			}
+			expect(ns.sink.show).toHaveBeenCalledTimes(asked);
+			raf.mockRestore();
+			caf.mockRestore();
+			view.unmount();
+		}
+	});
+
+	it("网页发起的收起途中手指按下：撤掉途中的动画，拖回打开位后不留标记", () => {
+		vi.useFakeTimers();
+		ns.engaged = true;
+		rootScroll(390);
+		mount();
+		act(() => uiStore.getState().setSidebar(true));
+		rootScroll(0);
+		fireEvent.scroll(window);
+		act(() => vi.advanceTimersByTime(200));
+		act(() => uiStore.getState().setSidebar(false));
+		act(() => vi.advanceTimersByTime(50));
+		rootScroll(200);
+		fireEvent.scroll(window);
+		expect(card()).toHaveAttribute("data-leaving", "");
+		fireEvent.touchStart(window, { touches: [{ identifier: 0 }] });
+		expect(card()).toHaveAttribute("data-leaving", "held");
+		fireEvent.touchCancel(window, { touches: [] });
+		rootScroll(0);
+		fireEvent.scroll(window);
+		act(() => vi.advanceTimersByTime(200));
+		expect(uiStore.getState().sidebarOpen).toBe(true);
+		expect(card()).not.toHaveAttribute("data-leaving");
 	});
 
 	it("减少动效：sidebarOpen 变真时请求原生一步落位（不带动画），网页自己不滚", () => {

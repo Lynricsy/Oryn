@@ -1,29 +1,16 @@
 /**
- * 手机（compact）下沉式侧栏，像 ChatGPT / Claude App：侧栏常驻底层（全屏高、页面底色、无外框无圆角，
- * 顶部沉浸由侧栏自己的 safe-area 内边距处理），内容（页头、转录、输入区）是一张卡片，打开时整张右移露出侧栏、
- * 左缘留一条；卡片四角与屏幕圆角同心（index.css 的 `.sink-edge`：常驻合成层，开合只切 opacity，卡片本身只动 translate）。
- * 为什么不用悬浮抽屉：悬浮抽屉四周留边，无法与顶部沉浸、屏幕圆角和刘海 / 挖孔区域协调。
- * - 底栏（`SectionTabBar`）是侧栏自己的最后一个子元素：属于侧栏层，平时被卡片盖住，只在打开侧栏时露出；
- *   不放进卡片层，也不常驻屏幕底部（会挤占输入坞、破坏沉浸）。
- * - 状态 = `uiStore.sidebarOpen`（页头开关、Ctrl+B、侧栏里选线程后关闭都走它）。
- * - 手势（触摸）：关闭时在卡片任意位置横向右滑打开（不做系统手势排除：Android 每条边最多排除 200dp，且会与返回手势抢）；
- *   左缘 24px 内起手按横向为主即接管，其余位置要先过 SLOP、横向位移明显大于纵向（`DOMINANT` 倍）且向右才接管，
- *   起手点落在可横滚 / 可编辑的元素里（`blocksSwipe`）或有文本选择时不接管。打开时在露出的卡片条上左滑关闭，轻点关闭。
- *   跟手（按位移插值进度），松手按速度 / 位置吸附（`settleSink`）。
- * - Esc 与返回键关闭：打开时压入一条带标记的历史记录，返回键弹出它即关闭；其它方式关闭时自己 `history.back()` 弹掉；
- *   在侧栏里点链接导航后标记留在栈里，日后返回落到它上面时自动再退一步。
- * - 打开时卡片 `inert`（不可点、读屏忽略），侧栏获得焦点；关闭后焦点还原到打开前的元素。触屏上不还原到输入框
- *   （关闭那一下是用户手势，聚焦输入框会弹出软键盘；原生侧栏钮不夺网页焦点，打开前的焦点常是首页的输入框）。
- * - 减少动效（lib/motion）：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，保持圆角与投影直到落位。
+ * 手机（compact）的侧栏占满整页：侧栏常驻底层（全屏高、页面底色），内容（页头、转录、输入区）是一张卡片，打开时整张滑到
+ * 屏幕外。「对话」钮、往左滑、返回键、Esc 都回到刚才那段对话；底下那页一直挂着，滚动位置与没发的字都在。
+ * - 打开：卡片左缘起手右滑，或卡片中部横向明显占优的右滑（代码块、表格、终端这些自己要横滑的地方除外）。
+ * - 历史：打开时压一条标记，返回键先收侧栏；在侧栏里导航留下的标记，之后前进、后退都跳过。
+ * - 焦点：打开时移入侧栏，关闭后还原；盖着的那层 inert。
+ * - 减少动效（lib/motion）：不做过渡，直接切换。过渡与拖动期间卡片带 `data-moving`，和侧栏分得开。
  * - iOS 根滚动模式（bridge 8，`lib/native-sink.ts`）：挂载即请求原生跟随根滚动；接管后 `<html data-sink-native>`，
  *   文档可横向滚动；拖动与减速由系统处理，原生给松手落点，不装上面的 JS 手势。根滚动停稳后提交到 `sidebarOpen`；
- *   `sidebarOpen` 由别处改变时请求原生滚到对应一端；非本页引起的横向位移立即拉回。
- *   不接管（浏览器、Android、旧壳、iOS < 26）时一切照旧走 JS 手势。
- * - iOS 原生底栏（`lib/native-tab-bar.ts`）浮在 WebView 之上，右缘由原生按根滚动裁到卡片左缘（侧栏列表一直画到屏幕底边，
- *   玻璃折射它）。这里只在侧栏打开且静止时定时探测底栏位置是否被菜单、弹层、软键盘盖住（`setCovered`，盖住时原生隐藏、
- *   网页胶囊顶上）。
- * - `page`（浏览器、安卓、没有原生跟随的 iOS）：侧栏占满整页，对话整张滑到屏幕外，没有露出的那一条，也没有圆角与投影；
- *   往左滑、返回键、Esc、侧栏顶上的「对话」都回到刚才那段对话。底下那页一直挂着，滚动位置与没发的字都在。
+ *   `sidebarOpen` 由别处改变时请求原生滚到对应一端；非本页引起的横向位移立即拉回。原生只认文档的宽度，侧栏多宽由网页定。
+ *   不接管（浏览器、Android、旧壳、iOS < 26）时走 JS 手势。
+ * - iOS 原生底栏（`phone/use-native-tab-bar.ts`）浮在 WebView 之上，右缘由原生按根滚动裁到卡片左缘。这里只在侧栏打开且静止时
+ *   定时探测底栏位置是否被菜单、弹层、软键盘盖住（`setCovered`，盖住时原生隐藏、网页底栏顶上）。
  * - `sink = false`（medium / expanded / 双段）：同一棵元素树退化成普通外框——根换成 `frame` 类名，侧栏层换成 `aside`，
  *   卡片与内容两层包装改为 `display: contents`，手势、历史标记、焦点、原生跟随全部停用。`children` 在 React 树里的位置
  *   不随断点变化，折叠屏折叠 / 展开跨 600px 时应用壳的 `<main>` 不重挂载（焦点、滚动位置、页内状态都留着）。
@@ -35,7 +22,6 @@ import {
 	useLayoutEffect,
 	useRef,
 } from "react";
-import { useTranslation } from "react-i18next";
 import { isSwappingPage } from "../../lib/back-guard";
 import { isImeKeyEvent } from "../../lib/ime";
 import { SIDEBAR_MARK } from "../../lib/intent";
@@ -113,16 +99,32 @@ function marked(): boolean {
 	return !!st && st[SIDEBAR_MARK] === true;
 }
 
-/** 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示圆角、投影（`.sink-edge`）。 */
+/**
+ * 原生模式：卡片离开关闭位而 store 还是关着（拖动、程序化开合途中）时带 `data-dragging`，显示边线与投影。
+ * 由网页发起的收起途中带 `data-leaving`（手指按下后是 `held`），到关闭位或重新打开才撤：留住屏幕外的内容（见 index.css），画好（`afterPaint`）原生才起步。
+ */
 function markMoving(card: HTMLElement, open: boolean) {
-	card.toggleAttribute("data-dragging", !open && sinkRest(window) !== "closed");
+	const rest = sinkRest(window);
+	card.toggleAttribute("data-dragging", !open && rest !== "closed");
+	if (rest === "closed") card.removeAttribute("data-leaving");
 }
 
-/** 过渡时长（index.css `.sink-card` 的 translate 260ms）加余量：没等到 transitionend（没有实际位移）也按时撤标记。 */
+/** 眼下的改动画出来之后调一次 `cb`：第一帧回调排在这次绘制之前，第二帧回调时它已经交给系统。返回取消。 */
+function afterPaint(cb: () => void): () => void {
+	let id = requestAnimationFrame(() => {
+		id = requestAnimationFrame(cb);
+	});
+	return () => cancelAnimationFrame(id);
+}
+
+/** 横着挪过这么多就是在拖，不是点一下。 */
+const TAP_SLOP = 10;
+
+/** 过渡时长（index.css `.sink-card` 的 translate 320ms）加余量：没等到 transitionend（没有实际位移）也按时撤标记。 */
 const GLIDE_MS = 400;
 
 /**
- * JS 模式：卡片过渡到静止位期间带 `data-moving`（保持圆角与投影），
+ * JS 模式：卡片过渡到静止位期间带 `data-moving`（保持边线与投影），
  * 卡片自己的 translate 过渡结束即撤。返回立即结束的函数（再次开合、开始拖动、退出下沉模式时调用）。
  */
 function glide(card: HTMLElement): () => void {
@@ -143,7 +145,6 @@ function glide(card: HTMLElement): () => void {
 
 export function SinkLayout({
 	sink = true,
-	page = false,
 	sidebar,
 	aside,
 	frame,
@@ -151,8 +152,6 @@ export function SinkLayout({
 }: {
 	/** false = 普通外框：只渲染 `aside` 与 `children`，下沉侧栏的行为全部停用。 */
 	sink?: boolean;
-	/** 侧栏占满整页：打开时对话整张滑出屏幕，不再露一条；在侧栏上往左滑回对话。 */
-	page?: boolean;
 	/** 下沉侧栏层的内容（只在 `sink` 时渲染）。 */
 	sidebar: ReactNode;
 	/** 普通外框时排在内容之前的部分（列侧栏、悬浮抽屉）。 */
@@ -161,7 +160,6 @@ export function SinkLayout({
 	frame?: string;
 	children: ReactNode;
 }): ReactNode {
-	const { t } = useTranslation();
 	const open = useUi((s) => sink && s.sidebarOpen);
 	const reduce = useReducedMotion();
 	const engaged = useNativeTabBarEngaged();
@@ -345,6 +343,7 @@ export function SinkLayout({
 				rest: () => sinkRest(window),
 				scrollTo: (to, smooth) => nativeSink.show(to === "open", smooth),
 				pull: jump,
+				drawn: afterPaint,
 				setTimeout: (cb, ms) => window.setTimeout(cb, ms),
 				clearTimeout: (id) => window.clearTimeout(id),
 			},
@@ -359,7 +358,19 @@ export function SinkLayout({
 			markMoving(card, openRef.current);
 			s.scrolled();
 		};
-		const onTouch = (e: TouchEvent) => s.touch(e.touches.length > 0);
+		let startX = 0;
+		const onTouch = (e: TouchEvent) => {
+			const x = e.changedTouches?.[0]?.clientX ?? 0;
+			if (e.type === "touchstart") startX = x;
+			// 手指要接管：撤掉途中的动画，不然侧栏会偏；左缘那一丝留着
+			if (e.type === "touchstart" && card.hasAttribute("data-leaving"))
+				card.setAttribute("data-leaving", "held");
+			s.touch(
+				e.touches.length > 0,
+				e.type === "touchcancel",
+				Math.abs(x - startX) > TAP_SLOP,
+			);
+		};
 		const onResize = () => jump(here());
 		const opts = { passive: true };
 		window.addEventListener("scroll", onScroll, opts);
@@ -376,6 +387,7 @@ export function SinkLayout({
 			s.dispose();
 			scrollRef.current = null;
 			card.removeAttribute("data-dragging");
+			card.removeAttribute("data-leaving");
 			root.removeAttribute("data-sink-native");
 			setMinScale(false);
 			window.history.scrollRestoration = restoration;
@@ -386,8 +398,11 @@ export function SinkLayout({
 	// sidebarOpen 由别处改变（按钮、Esc、返回键、选线程）：请求滚到对应一端；根滚动自己提交的变化在这里是空操作
 	useLayoutEffect(() => {
 		if (!sink || !native) return;
+		const card = cardRef.current;
 		scrollRef.current?.request(open ? "open" : "closed", !reduce);
-		if (cardRef.current) markMoving(cardRef.current, open);
+		if (!card) return;
+		card.toggleAttribute("data-leaving", !open && sinkRest(window) === "open");
+		markMoving(card, open);
 	}, [open, reduce, native, sink]);
 
 	// 触摸手势（非原生模式）：跟手写 --sink-p，松手吸附
@@ -396,7 +411,7 @@ export function SinkLayout({
 		const root = rootRef.current;
 		if (!sink || !card || !root || native) return;
 		// 整页侧栏打开时卡片在屏幕外，往左滑回对话的手势起在侧栏上
-		const pad = page ? root : card;
+		const pad = root;
 		let start: {
 			x: number;
 			y: number;
@@ -459,7 +474,7 @@ export function SinkLayout({
 					return;
 				}
 				// 整页侧栏里起手：要横向明显占优且往左；要横滑的地方让给它自己
-				if (page && start.p === 1) {
+				if (start.p === 1) {
 					if (
 						dx >= 0 ||
 						Math.abs(dx) < Math.abs(dy) * DOMINANT ||
@@ -519,13 +534,12 @@ export function SinkLayout({
 			gliding.current = null;
 			card.removeAttribute("data-moving");
 		};
-	}, [native, sink, reduce, page]);
+	}, [native, sink, reduce]);
 
 	// 两种模式的元素树逐层同构（根 → 卡片 → 内容 → children），只换类名与属性：children 不随断点重挂载
 	return (
 		<div
 			ref={rootRef}
-			data-page={sink && page ? "" : undefined}
 			className={
 				sink ? "sink-root relative h-dvh w-full overflow-hidden text-fg" : frame
 			}
@@ -549,7 +563,6 @@ export function SinkLayout({
 			<div
 				ref={cardRef}
 				data-testid={sink ? "sink-card" : undefined}
-				data-page={sink && page ? "" : undefined}
 				data-open={sink && open ? "" : undefined}
 				data-instant={sink && reduce ? "" : undefined}
 				className={sink ? "sink-card absolute inset-0 flex" : "contents"}
@@ -572,23 +585,6 @@ export function SinkLayout({
 				>
 					{children}
 				</div>
-				{sink && (
-					// 圆角、发丝线与投影（index.css `.sink-edge`）：常驻合成层，开合只切 opacity
-					<div
-						aria-hidden
-						className="sink-edge pointer-events-none absolute inset-0 z-[69]"
-					/>
-				)}
-				{sink && open && !page && (
-					// 露出的卡片条：轻点关闭（拖动由卡片上的触摸手势处理）
-					<button
-						type="button"
-						aria-label={t("common.close")}
-						data-testid="sink-close"
-						className="absolute inset-0 z-[70] cursor-default"
-						onClick={() => uiStore.getState().setSidebar(false)}
-					/>
-				)}
 			</div>
 		</div>
 	);

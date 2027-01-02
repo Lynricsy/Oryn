@@ -5,7 +5,13 @@
  * - 横屏（`land`）时是左边一列，底栏竖在最左，右边就是对话，所以没有「对话」钮，换成收起。
  */
 import "./phone-sidebar.css";
-import { type CSSProperties, memo, type ReactNode, useContext } from "react";
+import {
+	type CSSProperties,
+	memo,
+	type ReactNode,
+	useContext,
+	useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router";
 import { useProjects } from "../../../api/queries";
@@ -29,6 +35,7 @@ import { ICONS, useSectionTabs } from "../SectionTabBar";
 import { SectionPreview, useSwitchSection } from "../useSection";
 import { ThreadPic } from "./PhoneLine";
 import { BotFace } from "./PhonePanes";
+import { useNativeTabBar } from "./use-native-tab-bar";
 
 const close = () => uiStore.getState().setSidebar(false);
 
@@ -134,17 +141,20 @@ function BotChip(): ReactNode {
 }
 
 /** 浮着的底栏。再点一次当前这项，回到最上面。 */
-function PhoneNav({ land }: { land: boolean }): ReactNode {
+export function PhoneNav({ land }: { land: boolean }): ReactNode {
 	const { t } = useTranslation();
-	const { section, labels, conn, connTone, assistantUnread, waiting } =
-		useSectionTabs();
+	const tabs = useSectionTabs();
+	const { section, labels, conn, connTone, assistantUnread, waiting } = tabs;
 	const picked = useUi((s) => s.phoneSection);
 	const preview = useContext(SectionPreview);
 	const selected = picked ?? preview ?? section;
 	const go = useSwitchSection();
-	const tap = (key: SectionId, el: HTMLElement) => {
+	const bar = useRef<HTMLDivElement>(null);
+	const ink = useRef<HTMLSpanElement>(null);
+	const tap = (key: SectionId) => {
 		if (key === selected) {
-			el.closest(".ps")
+			bar.current
+				?.closest(".ps")
 				?.querySelector("[data-active] [data-ps-scroll]")
 				?.scrollTo?.({
 					top: 0,
@@ -156,14 +166,24 @@ function PhoneNav({ land }: { land: boolean }): ReactNode {
 		if (land) go(key);
 		else uiStore.getState().setPhoneSection(key);
 	};
+	const covered = useNativeTabBar(bar, ink, {
+		enabled: !land,
+		selected,
+		onTap: tap,
+		tabs,
+	});
 	return (
 		<nav
 			aria-label={t("tabBar.label")}
 			data-testid="section-tabbar"
 			className="ps-nav"
 		>
+			<span ref={ink} hidden className="text-accent-ink" />
 			<div
+				ref={bar}
 				data-tabbar-slot=""
+				data-native={covered ? "" : undefined}
+				aria-hidden={covered || undefined}
 				className="ps-bar"
 				style={{ "--i": SECTION_ORDER.indexOf(selected) } as CSSProperties}
 			>
@@ -173,8 +193,9 @@ function PhoneNav({ land }: { land: boolean }): ReactNode {
 						key={key}
 						type="button"
 						data-tab={key}
+						tabIndex={covered ? -1 : undefined}
 						aria-current={key === selected ? "true" : undefined}
-						onClick={(e) => tap(key, e.currentTarget)}
+						onClick={() => tap(key)}
 					>
 						<span>
 							<Icon
