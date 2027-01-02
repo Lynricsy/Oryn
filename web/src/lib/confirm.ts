@@ -15,6 +15,8 @@ export interface ConfirmRequest {
 	action: string;
 	/** 删除、吊销、清除这类不可撤销的操作：确认按钮用危险样式 */
 	danger?: boolean;
+	/** 会公开出去的：刚弹出来的一小会儿不接确认，挡住连点的第二下 */
+	settle?: boolean;
 	/** 画出要动的那一件（`thread/ConfirmArt.tsx`）：名字已经在图里，标题换成短的；读屏仍念 `title` 整句 */
 	art?: { title: string; picture: ReactNode };
 }

@@ -34,13 +34,20 @@ function RoleText({ role }: { role?: string }): ReactNode {
 const TITLE_FINDING = "__title__";
 const ATTACHMENT_FINDING = "attachment:";
 
+/** 同一条消息里同一种密钥算一行 */
+export const findingKey = (f: ShareFinding) =>
+	`${f.rule}:${f.entryId}:${f.seq}:${f.secretName ?? ""}`;
+
 function FindingRow({
 	f,
 	source,
+	namesOnly,
 	attachmentName,
 }: {
 	f: ShareFinding;
 	source: FindingSource;
+	/** 只写是哪个密钥，不带打过码的值 */
+	namesOnly?: boolean;
 	/** 附件名命中：附件 id → 名称（还没取到时退回 id） */
 	attachmentName: (id: string) => string;
 }): ReactNode {
@@ -59,11 +66,19 @@ function FindingRow({
 		thread !== null && !inTitle && attachmentId === null && !inFile;
 	return (
 		<li className="flex items-start gap-2.5 px-3 py-2 text-xs">
-			<span className="mt-px shrink-0">
-				<Badge tone="warn">{t(`share.rule.${f.rule}`)}</Badge>
-			</span>
+			{!namesOnly && (
+				<span className="mt-px shrink-0">
+					<Badge tone="warn">{t(`share.rule.${f.rule}`)}</Badge>
+				</span>
+			)}
 			<span className="min-w-0 flex-1">
-				<code className="block truncate font-mono text-fg">{f.preview}</code>
+				{namesOnly ? (
+					<span className="block break-words font-medium text-fg">
+						{f.secretName ?? t(`share.rule.${f.rule}`)}
+					</span>
+				) : (
+					<code className="block truncate font-mono text-fg">{f.preview}</code>
+				)}
 				<span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-faint">
 					{(thread === null || inFile) && (
 						<span className="min-w-0 truncate font-mono" title={f.entryId}>
@@ -89,7 +104,7 @@ function FindingRow({
 					)}
 					<RoleText role={f.role} />
 					{f.tool && <span className="font-mono">{f.tool}</span>}
-					{f.secretName && (
+					{f.secretName && !namesOnly && (
 						<span>
 							{t("share.findings.secretName", { name: f.secretName })}
 						</span>
@@ -128,6 +143,7 @@ function FindingRow({
 export function ScanFindings({
 	source,
 	scan,
+	namesOnly,
 	ack,
 	onAck,
 	title,
@@ -136,6 +152,8 @@ export function ScanFindings({
 }: {
 	source: FindingSource;
 	scan: ShareScan;
+	/** 只写是哪些密钥，不带打过码的值 */
+	namesOnly?: boolean;
 	/** 确认勾选；不给时只列清单，由外面的按钮确认 */
 	ack?: boolean;
 	onAck?: (v: boolean) => void;
@@ -171,8 +189,9 @@ export function ScanFindings({
 			<ul className="max-h-56 divide-y divide-border overflow-y-auto rounded-md border border-border">
 				{scan.findings.map((f) => (
 					<FindingRow
-						key={`${f.rule}:${f.entryId}:${f.seq}:${f.secretName ?? ""}`}
+						key={findingKey(f)}
 						f={f}
+						namesOnly={namesOnly}
 						source={source}
 						attachmentName={attachmentName}
 					/>

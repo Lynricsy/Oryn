@@ -7977,6 +7977,12 @@
 				"code": "Anyone with the link and the access code.",
 				"public": "Anyone with the link."
 			},
+			"change": {
+				"title": "Change “{{title}}” from {{from}} to {{to}}?",
+				"short": "Change to {{to}}?",
+				"action": "Change to {{to}}",
+				"unchecked": "Secrets were not checked again."
+			},
 			"firstPublish": "Published pages are static snapshots: the page's data, file reading, and asking the model aren't available, and it loads scripts and fonts from public CDNs.",
 			"publish": "Publish",
 			"publishAnyway": "Publish anyway",
@@ -9313,9 +9319,11 @@
 			"offHint": "Visitors see a placeholder, also for secrets that appear later",
 			"on": "Publish them in plain text",
 			"onHint": "You review the list first",
-			"title": "If you confirm, visitors will see these secrets in plain text",
+			"title_one": "If you confirm, visitors will see this secret in plain text",
+			"title_other": "If you confirm, visitors will see these {{n}} secrets in plain text",
 			"hint": "That includes wherever they appear later. Other secrets that show up later stay masked.",
-			"confirm": "Publish in plain text",
+			"confirm_one": "Publish this secret in plain text",
+			"confirm_other": "Publish these {{n}} secrets in plain text",
 			"keep": "Keep masked",
 			"active": "Secrets published in plain text: {{n}}. Visitors can see them, including wherever they appear later.",
 			"remask": "Mask again",
@@ -9326,6 +9334,11 @@
 	},
 	"publish": {
 		"publish": "Publish",
+		"confirm": "Publish “{{name}}”?",
+		"confirmThis": "Publish this attachment?",
+		"confirmBody": "Anyone with the link can download it.\nIt isn't checked for secrets.",
+		"confirmFile": "Publish this file?",
+		"confirmCopy": "It's a copy of the file as it is now; later changes won't show up.",
 		"unpublish": "Unpublish",
 		"unpublishConfirm": "Confirm unpublish",
 		"copyUrl": "Copy public link",

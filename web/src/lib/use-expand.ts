@@ -71,7 +71,8 @@ export function hiddenNow(run: FoldRun): number {
 	return p == null ? run.to : run.from + (run.to - run.from) * p;
 }
 
-function scrollerOf(el: HTMLElement): HTMLElement | null {
+/** 最近的纵向滚动区 */
+export function scrollerOf(el: HTMLElement): HTMLElement | null {
 	for (let p = el.parentElement; p; p = p.parentElement) {
 		const y = getComputedStyle(p).overflowY;
 		if (y === "auto" || y === "scroll") return p;

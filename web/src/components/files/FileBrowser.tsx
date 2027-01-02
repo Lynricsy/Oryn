@@ -36,6 +36,7 @@ import {
 } from "../../lib/file-source";
 import { isImeKeyEvent } from "../../lib/ime";
 import { showToast } from "../../state/toasts";
+import { FileCard } from "../thread/ConfirmArt";
 import { Icon } from "../ui/icons";
 import { ManualCopy } from "../ui/ManualCopy";
 import {
@@ -526,11 +527,7 @@ export function FileBrowser({
 				if (entry) void copyFilePath(entry.path, t);
 				return;
 			case "publish":
-				if (!entry || !publisher) return;
-				void run(async () => {
-					const url = await publisher.run(entry.path);
-					setPublished({ url, copied: await copyToClipboard(url) });
-				});
+				if (entry && publisher) void doPublish(entry, publisher);
 				return;
 			case "toArtifact":
 				if (entry) toArtifact(entry.path, entry);
@@ -585,6 +582,26 @@ export function FileBrowser({
 		});
 		// 等的时候可能已经关掉它、开了另一个
 		if (ok) setDialog((d) => (d === dialog ? null : d));
+	};
+
+	const doPublish = async (entry: FileEntry, by: FilePublisher) => {
+		const ok = await confirmAction({
+			title: t("publish.confirm", { name: entry.name }),
+			art: {
+				title: t("publish.confirmFile"),
+				picture: (
+					<FileCard name={entry.name} size={entry.size} at={entry.mtime} />
+				),
+			},
+			body: `${t("publish.confirmBody")}\n${t("publish.confirmCopy")}`,
+			action: t("publish.publish"),
+			settle: true,
+		});
+		if (!ok) return;
+		await run(async () => {
+			const url = await by.run(entry.path);
+			setPublished({ url, copied: await copyToClipboard(url) });
+		});
 	};
 
 	const doDelete = async (entry: FileEntry) => {

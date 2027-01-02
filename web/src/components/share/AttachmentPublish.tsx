@@ -1,4 +1,4 @@
-/** 附件的公开发布控件（附件对话框每行）：未发布 →「发布」；已发布 →「撤回」（点一次变「确认撤回」）。 */
+/** 附件的公开发布控件（附件对话框每行）：未发布 →「发布」，先确认；已发布 →「撤回」（点一次变「确认撤回」）。 */
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Schemas } from "../../api/client";
@@ -7,6 +7,8 @@ import {
 	usePublishAttachment,
 	useRevokePublishedFile,
 } from "../../api/share-queries";
+import { confirmAction } from "../../lib/confirm";
+import { FileArt } from "../thread/ConfirmArt";
 import { Button } from "../ui/primitives";
 import { ConfirmButton } from "./ConfirmButton";
 
@@ -31,7 +33,21 @@ export function AttachmentPublishButton({
 				variant="ghost"
 				icon="globe"
 				pending={publish.isPending}
-				onClick={() => publish.mutate(attachment.id, { onError })}
+				onClick={async () => {
+					if (
+						await confirmAction({
+							title: t("publish.confirm", { name: attachment.name }),
+							art: {
+								title: t("publish.confirmThis"),
+								picture: <FileArt file={attachment} />,
+							},
+							body: t("publish.confirmBody"),
+							action: t("publish.publish"),
+							settle: true,
+						})
+					)
+						publish.mutate(attachment.id, { onError });
+				}}
 			>
 				{t("publish.publish")}
 			</Button>

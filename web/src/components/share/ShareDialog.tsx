@@ -3,13 +3,13 @@
  * - 「给自己的设备」：私有链接 `/t/<id>`（登录后才能看）的系统分享、复制与二维码；
  * - 「给别人看」：公开分享（M5 计划 5.3）：已有链接（分享 / 复制 / 打开 / 两步撤销）+ 新建（快照 / 实时）。
  *   协调对话不能公开分享，只显示第一栏。
- * 密钥缺省遮住，点一次就建好。选「仍要公开原文」时先列出找到的密钥（规则、所在消息、脱敏预览、次数，可「定位」到那条消息），
- * 确认后带 `ackToken` 重发；期间又出现新的密钥时只补问新增的。新链接出现在列表顶部并尝试自动复制：
+ * 密钥缺省遮住，点一次就建好。选「仍要公开原文」时先在最前面列出找到的密钥（`RevealFindings`），
+ * 确认后带 `ackToken` 重发；改了选项或期间又出现新的密钥，都要重新看过。新链接出现在列表顶部并尝试自动复制：
  * 只有剪贴板写入成功才说「已复制」，失败时保留完整链接供手动复制。
  * 每条已有链接下面是密钥检查情况（`ShareProtection`）：公开内容由服务端遮挡，这里只报告。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type ShareMode,
@@ -34,7 +34,7 @@ import { EmptyLine, LoadError, Skeleton } from "../ui/QueryState";
 import { ChoiceCard } from "./ChoiceCard";
 import { ConfirmButton } from "./ConfirmButton";
 import { locateFinding } from "./locate-finding";
-import { ScanFindings } from "./ScanFindings";
+import { mergeScan, RevealFindings } from "./RevealFindings";
 import { ShareProtection } from "./ShareProtection";
 import { ShareModeBadge, shortShareUrl } from "./share-url";
 
@@ -156,20 +156,32 @@ export function ShareDialog({
 	const privateUrl = `${location.origin}/t/${threadId}`;
 	const list = shares.data?.shares ?? [];
 
-	const choose = (v: boolean) => {
-		setReveal(v);
+	// 改了选项，看过的名单就不算数：正在路上的那次结果也不收
+	const asked = useRef(0);
+	const recheck = () => {
+		asked.current++;
 		setScan(null);
 		setAckToken(undefined);
 	};
+	const choose = (v: boolean) => {
+		setReveal(v);
+		recheck();
+	};
+	const pickMode = (v: ShareMode) => {
+		setMode(v);
+		recheck();
+	};
 
 	const submit = async () => {
+		const turn = asked.current;
 		const r = await create.mutateAsync({
 			mode,
 			reveal,
 			ackToken: reveal ? ackToken : undefined,
 		});
 		if (r.kind === "findings") {
-			setScan(r.scan);
+			if (turn !== asked.current) return;
+			setScan(mergeScan(ackToken ? scan : null, r.scan));
 			setAckToken(r.ackToken);
 			return;
 		}
@@ -205,15 +217,29 @@ export function ShareDialog({
 							variant="primary"
 							icon="share"
 							busy={create.isPending}
+							disabled={scan !== null}
 							onClick={() => void submit().catch(() => {})}
 						>
-							{scan ? t("share.reveal.confirm") : t("share.dialog.create")}
+							{t("share.dialog.create")}
 						</Button>
 					)}
 				</>
 			}
 		>
 			<div className="flex flex-col gap-4">
+				{publicShare && scan && (
+					<RevealFindings
+						source={{
+							kind: "thread",
+							threadId,
+							onLocate: (f) => locateFinding(threadId, f, onClose),
+						}}
+						scan={scan}
+						pending={create.isPending}
+						onKeep={() => choose(false)}
+						onReveal={() => void submit().catch(() => {})}
+					/>
+				)}
 				<section
 					aria-label={t("shareSheet.forDevices")}
 					className="flex flex-col gap-2"
@@ -287,7 +313,7 @@ export function ShareDialog({
 											fresh={s.id === fresh?.id ? fresh.copy : null}
 											title={title}
 											onClose={onClose}
-											onUseSnapshot={() => setMode("snapshot")}
+											onUseSnapshot={() => pickMode("snapshot")}
 										/>
 									))}
 								</ul>
@@ -303,7 +329,7 @@ export function ShareDialog({
 										key={v}
 										name="share-mode"
 										checked={mode === v}
-										onSelect={() => setMode(v)}
+										onSelect={() => pickMode(v)}
 										icon={v === "snapshot" ? "camera" : "broadcast"}
 										label={t(`share.mode.${v}`)}
 										hint={t(`share.dialog.${v}Hint`)}
@@ -334,18 +360,6 @@ export function ShareDialog({
 							</p>
 							<p className="text-faint text-xs">{t("share.dialog.scope")}</p>
 						</section>
-						{scan && (
-							<ScanFindings
-								source={{
-									kind: "thread",
-									threadId,
-									onLocate: (f) => locateFinding(threadId, f, onClose),
-								}}
-								scan={scan}
-								title={t("share.reveal.title")}
-								hint={t("share.reveal.hint")}
-							/>
-						)}
 						<ErrorText error={create.error} />
 					</>
 				)}

@@ -20,6 +20,7 @@ import {
 } from "../../lib/file-source";
 import { dismissToast, toastsStore } from "../../state/toasts";
 import { answerConfirm } from "../../test/confirm";
+import { ConfirmHost } from "../ui/ConfirmHost";
 import { ContextMenuHost } from "../ui/ContextMenu";
 import { draftStore } from "./drafts";
 import { FileBrowser } from "./FileBrowser";
@@ -736,16 +737,23 @@ describe("FileBrowser 过期的目录应答", () => {
 			});
 			const run = vi.fn(async () => PUBLIC_URL);
 			render(
-				<FileBrowser
-					sources={[mem.src]}
-					storageKey="test"
-					publisher={{ sourceId: "mem", run }}
-				/>,
+				<>
+					<FileBrowser
+						sources={[mem.src]}
+						storageKey="test"
+						publisher={{ sourceId: "mem", run }}
+					/>
+					<ConfirmHost />
+				</>,
 			);
 			const menu = await openMenu("a.txt");
 			fireEvent.click(
 				within(menu).getByRole("menuitem", { name: t("publish.orbFile") }),
 			);
+			const ok = await screen.findByTestId("confirm-ok");
+			expect(run).not.toHaveBeenCalled();
+			await waitFor(() => expect(ok).toBeEnabled());
+			fireEvent.click(ok);
 			await waitFor(() => expect(run).toHaveBeenCalledWith("/r/a.txt"));
 		};
 

@@ -7,14 +7,20 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { confirmStore, settleConfirm } from "../../lib/confirm";
 import { Button, Dialog } from "./primitives";
+import { useSettled } from "./twice";
 
 export function ConfirmHost(): ReactNode {
 	const { t } = useTranslation();
 	const pending = useStore(confirmStore, (s) => s.pending);
+	const settled = useSettled(pending?.settle ? pending : null);
 	return (
 		<Dialog
 			open={pending !== null}
-			onClose={() => settleConfirm(false)}
+			onClose={() => {
+				// 连点的第二下常落在框外：那不是取消，别让它一闪就没
+				if (pending?.settle && !settled) return;
+				settleConfirm(false);
+			}}
 			title={pending?.title ?? ""}
 			header={
 				pending?.art && (
@@ -38,6 +44,7 @@ export function ConfirmHost(): ReactNode {
 					<Button
 						variant={pending?.danger ? "danger" : "primary"}
 						data-testid="confirm-ok"
+						disabled={pending?.settle && !settled}
 						onClick={() => settleConfirm(true)}
 					>
 						{pending?.action}

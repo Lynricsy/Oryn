@@ -3,7 +3,7 @@
  * 新请求顶掉还开着的旧请求时旧的按取消结算；有元素全屏时对话框挂进全屏元素（不然看不见），全屏元素里的其余内容 inert。
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { confirmAction } from "../../lib/confirm";
 import { ConfirmHost } from "./ConfirmHost";
 
@@ -28,6 +28,35 @@ describe("ConfirmHost", () => {
 		});
 		await expect(result).resolves.toBe(true);
 		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("会公开出去的：刚弹出来不接确认，静置够了才接", async () => {
+		vi.useFakeTimers();
+		render(<ConfirmHost />);
+		const done = vi.fn();
+		act(() => {
+			void confirmAction({
+				title: "公开？",
+				action: "发布",
+				settle: true,
+			}).then(done);
+		});
+		const press = async (after: number) => {
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(after);
+			});
+			await act(async () => {
+				fireEvent.click(screen.getByTestId("confirm-ok"));
+			});
+		};
+		await press(440);
+		await act(async () => {
+			fireEvent.keyDown(window, { key: "Escape" });
+		});
+		expect(done).not.toHaveBeenCalled();
+		await press(20);
+		expect(done).toHaveBeenCalledWith(true);
+		vi.useRealTimers();
 	});
 
 	it("Esc 与取消都结算为 false", async () => {

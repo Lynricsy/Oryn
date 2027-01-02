@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	type ShareProtectionItem,
+	type ShareScan,
 	type ThreadShare,
 	useRemaskShare,
 	useRevealShare,
@@ -16,7 +17,7 @@ import { formatRelative } from "../../lib/format";
 import { Badge, Callout } from "../ui/data";
 import { Button, ErrorText } from "../ui/primitives";
 import { LoadError, Skeleton } from "../ui/QueryState";
-import { ScanFindings } from "./ScanFindings";
+import { mergeScan, RevealFindings } from "./RevealFindings";
 
 function Item({
 	item,
@@ -86,6 +87,22 @@ function Choice({
 	const { t } = useTranslation();
 	const reveal = useRevealShare(share.id);
 	const remask = useRemaskShare(share.id);
+	const [found, setFound] = useState<{
+		scan: ShareScan;
+		ackToken?: string;
+	} | null>(null);
+	const ask = (ackToken?: string) =>
+		reveal.mutate(ackToken, {
+			onSuccess: (r) =>
+				setFound((prev) =>
+					r.kind === "findings"
+						? {
+								scan: mergeScan(ackToken ? (prev?.scan ?? null) : null, r.scan),
+								ackToken: r.ackToken,
+							}
+						: null,
+				),
+		});
 	if (share.findings > 0)
 		return (
 			<>
@@ -106,7 +123,6 @@ function Choice({
 				<ErrorText error={remask.error} />
 			</>
 		);
-	const found = reveal.data?.kind === "findings" ? reveal.data : null;
 	return (
 		<>
 			<Callout
@@ -114,11 +130,7 @@ function Choice({
 				title={t("share.reveal.oldTitle")}
 				actions={
 					!found && (
-						<Button
-							size="sm"
-							pending={reveal.isPending}
-							onClick={() => reveal.mutate(undefined)}
-						>
+						<Button size="sm" pending={reveal.isPending} onClick={() => ask()}>
 							{t("share.reveal.review")}
 						</Button>
 					)
@@ -127,38 +139,22 @@ function Choice({
 				{t("share.reveal.old")}
 			</Callout>
 			{found && (
-				<>
-					<ScanFindings
-						source={{
-							kind: "thread",
-							threadId: share.threadId,
-							onLocate: onLocate
-								? (f) =>
-										onLocate({
-											...f,
-											kind: "format",
-											exposed: false,
-										})
-								: () => false,
-						}}
-						scan={found.scan}
-						title={t("share.reveal.title")}
-						hint={t("share.reveal.hint")}
-					/>
-					<div className="flex justify-end gap-2">
-						<Button size="sm" onClick={() => reveal.reset()}>
-							{t("share.reveal.keep")}
-						</Button>
-						<Button
-							size="sm"
-							variant="danger"
-							pending={reveal.isPending}
-							onClick={() => reveal.mutate(found.ackToken)}
-						>
-							{t("share.reveal.confirm")}
-						</Button>
-					</div>
-				</>
+				<RevealFindings
+					source={{
+						kind: "thread",
+						threadId: share.threadId,
+						onLocate: onLocate
+							? (f) => onLocate({ ...f, kind: "format", exposed: false })
+							: () => false,
+					}}
+					scan={found.scan}
+					pending={reveal.isPending}
+					onKeep={() => {
+						setFound(null);
+						reveal.reset();
+					}}
+					onReveal={() => ask(found.ackToken)}
+				/>
 			)}
 			<ErrorText error={reveal.error} />
 		</>

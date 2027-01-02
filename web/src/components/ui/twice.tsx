@@ -21,6 +21,17 @@ const GAP_MS = 500;
 /** 卡刚出现、换成下一件后这么久不接点击：上一张答掉后按钮正好换到手指下面 */
 export const SETTLE_MS = 450;
 
+/** `key` 换了以后静置满 {@link SETTLE_MS} 才为真；为 null 时一直不算。会公开出去的按钮用它挡住连点的第二下。 */
+export function useSettled(key: object | null): boolean {
+	const [done, setDone] = useState<object | null>(null);
+	useEffect(() => {
+		if (!key) return;
+		const timer = setTimeout(() => setDone(key), SETTLE_MS);
+		return () => clearTimeout(timer);
+	}, [key]);
+	return key !== null && done === key;
+}
+
 export type Tone = "red" | "amber";
 
 const TONE: Record<Tone, { button: string; drain: string }> = {
