@@ -418,6 +418,7 @@
 		"markAllRead": "Mark all as seen",
 		"answer": "Answer",
 		"answeredElsewhere": "Already answered elsewhere",
+		"stale": "Offline. This is from {{ago}}",
 		"openToAnswer": "You can’t answer this request here. Open the thread to respond.",
 		"exitCode": "exit code {{code}}",
 		"cause": {
@@ -529,7 +530,12 @@
 			"count": "{{i}} of {{n}}",
 			"skip": "Skip for now",
 			"next": "Next",
-			"gone": "No answer needed. It was handled elsewhere or expired",
+			"gone": {
+				"plain": "No answer needed any more",
+				"answered": "Answered somewhere else",
+				"expired": "Too late, this one has expired",
+				"nothing_left": "Already cleared somewhere else"
+			},
 			"allDone_one": "{{count}} answered",
 			"allDone_other": "All {{count}} answered",
 			"cleared": "All handled",
