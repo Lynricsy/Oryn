@@ -136,7 +136,9 @@ export function ProjectTodoList({
 				<EmptyLine>{t("projectTodos.empty")}</EmptyLine>
 			)}
 			{open.length > 0 && (
-				<ul className={`flex flex-col gap-px ${BLEED[variant]}`}>
+				<ul
+					className={`${variant === "card" && open.length > 1 ? "grid grid-cols-1 items-start gap-x-8 gap-y-px @3xl:grid-cols-2" : "flex flex-col gap-px"} ${BLEED[variant]}`}
+				>
 					{open.map((todo, i) => (
 						<OpenRow
 							key={todo.id}

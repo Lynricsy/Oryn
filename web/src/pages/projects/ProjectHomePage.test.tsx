@@ -1,5 +1,5 @@
 /**
- * 项目主页（M24）：页头动作（复制 clone 命令、新建线程）、状态条各胶囊的口径与去向、最近线程、服务卡、
+ * 项目主页（M24）：页头动作（复制 clone 命令、新建线程）、线程的分块与收起、右边小卡的口径与去向、服务卡、
  * 归档项目与不存在的项目。fetch 桩与路由见 projects-test-kit。
  */
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -52,11 +52,6 @@ const pull = (
 	...over,
 });
 
-const chip = (name: string) =>
-	screen
-		.getByTestId("project-status")
-		.querySelector(`[data-chip="${name}"]`) as HTMLElement | null;
-
 beforeEach(resetKit);
 
 afterEach(() => {
@@ -81,7 +76,10 @@ describe("项目主页：页头与开头", () => {
 		mount(`/projects/${ORYN.id}`);
 		const repo = await screen.findByTestId("project-repo");
 		expect(repo).toHaveTextContent("github.com/x/oryn");
-		expect(repo).toHaveTextContent("main");
+		expect(within(repo).getByRole("link", { name: "main" })).toHaveAttribute(
+			"href",
+			`/projects/${ORYN.id}/files`,
+		);
 		expect(screen.getByText("一行说明")).toBeInTheDocument();
 		fireEvent.click(
 			screen.getByRole("button", { name: "复制 git clone 命令" }),
@@ -98,6 +96,7 @@ describe("项目主页：页头与开头", () => {
 		expect(await screen.findByTestId("project-repo")).toHaveTextContent(
 			i18n.t("projects.noRepo"),
 		);
+		expect(screen.queryByTestId("project-code")).toBeNull();
 		expect(
 			screen.queryByRole("button", { name: "复制 git clone 命令" }),
 		).toBeNull();
@@ -222,59 +221,78 @@ describe("项目主页：项目待办", () => {
 	});
 });
 
-describe("项目主页：状态条", () => {
-	it("等你回复、工作中（含 provisioning）、打开的 PR 与失败的 CI；别的项目、归档与协调线程不算", async () => {
+const focusRows = () =>
+	screen
+		.queryAllByTestId("project-focus-row")
+		.map((r) => [r.dataset.thread, r.dataset.kind]);
+
+describe("项目主页：右边的小卡", () => {
+	it("开着的 PR：同一个只算一次，没过 CI 的在前；别的项目、归档的不算", async () => {
 		indexStore.getState().setAll(
 			[
-				th("A", { state: "awaiting_input" }),
-				th("W", { state: "working" }),
-				th("P", {
-					state: "provisioning",
-					pulls: [pull(7, { checks: "failure" })],
-				}),
-				// 同一个 PR 出现在两个线程里只算一次
+				th("P", { pulls: [pull(7, { checks: "success" })], lastPromptAt: 5 }),
 				th("Q", {
-					pulls: [pull(7, { checks: "failure" }), pull(8, { state: "merged" })],
+					pulls: [
+						pull(7, { checks: "success" }),
+						pull(8, { state: "merged" }),
+						pull(9, { checks: "failure" }),
+					],
+					lastPromptAt: 9,
 				}),
-				th("X", { state: "awaiting_input", archivedAt: 3 }),
-				th("S", { state: "working", kind: "space" }),
-				th("O", { state: "awaiting_input", projectId: CORE.id }),
+				th("X", { archivedAt: 3, pulls: [pull(10)] }),
+				th("O", { projectId: CORE.id, pulls: [pull(11)] }),
 			],
 			1,
 		);
 		mount(`/projects/${ORYN.id}`);
-		await screen.findByTestId("project-status");
-		expect(chip("awaiting")).toHaveTextContent("1 个等你回复");
-		expect(chip("working")).toHaveTextContent("2 个工作中");
-		expect(chip("prs")).toHaveTextContent("1 个打开的 PR · 1 个 CI 失败");
-		for (const k of ["awaiting", "working", "prs"])
-			expect(chip(k)).toHaveAttribute(
-				"href",
-				`/projects/${ORYN.id}/threads?status=active`,
-			);
-		expect(chip("setup")).toBeNull();
-		expect(chip("usage")).toBeNull();
+		const card = await screen.findByTestId("project-pulls");
+		expect(card.querySelector("h3")).toHaveTextContent("2 个 PR 开着");
+		const rows = within(card).getAllByRole("link");
+		expect(rows.map((r) => r.textContent)).toEqual([
+			"PR 9oryn #9CI 失败",
+			"PR 7oryn #7CI 通过",
+		]);
+		for (const r of rows) expect(r).toHaveAttribute("href", "/t/Q");
 	});
 
 	it("近 7 天用量：成本与回合，链到按项目筛选的统计页", async () => {
 		kit.usage = {
 			...kit.usage,
-			groupBy: "total",
+			groupBy: "day",
 			total: { ...usageStat("total", 12), costUsd: 1.5 },
 		};
 		mount(`/projects/${ORYN.id}`);
-		await waitFor(() => expect(chip("usage")).not.toBeNull());
-		expect(chip("usage")).toHaveTextContent("近 7 天 $1.50 · 12 个回合");
-		expect(chip("usage")).toHaveAttribute(
+		const card = await screen.findByTestId("project-spend");
+		expect(card).toHaveTextContent("近 7 天12 个回合$1.50");
+		expect(card).toHaveAttribute(
 			"href",
 			`/stats/usage?range=7d&project=${ORYN.id}`,
 		);
 		const req = kit.reads.find((r) => r.startsWith("/api/v1/stats/usage"));
-		expect(req).toContain("groupBy=total");
+		expect(req).toContain("groupBy=day");
 		expect(req).toContain(`project=${ORYN.id}`);
 	});
 
-	it("最近一次 setup 失败：胶囊链到所在线程", async () => {
+	it("没花钱也没跑过：不显示近 7 天", async () => {
+		kit.usage = {
+			...kit.usage,
+			groupBy: "day",
+			total: usageStat("total", 0),
+		};
+		mount(`/projects/${ORYN.id}`);
+		await waitFor(() =>
+			expect(kit.reads.some((r) => r.startsWith("/api/v1/stats/usage"))).toBe(
+				true,
+			),
+		);
+		await waitFor(() =>
+			expect(document.querySelector(".ph-side")?.childElementCount ?? -1).toBe(
+				0,
+			),
+		);
+	});
+
+	it("最近一次环境配置失败：排在线程前面，链到所在线程", async () => {
 		kit.orbs = [
 			orb({
 				id: "orb-1",
@@ -283,35 +301,61 @@ describe("项目主页：状态条", () => {
 			}),
 		];
 		mount(`/projects/${ORYN.id}`);
-		await waitFor(() =>
-			expect(screen.queryByTestId("project-status")).not.toBeNull(),
-		);
-		expect(chip("setup")).toHaveTextContent("上次环境配置失败");
-		expect(chip("setup")).toHaveAttribute("href", "/t/T-7");
-	});
-
-	it("全部为 0：整条不渲染", async () => {
-		kit.orbs = [orb({ lastSetup: SETUP })];
-		mount(`/projects/${ORYN.id}`);
-		await screen.findByTestId("project-home");
-		await waitFor(() =>
-			expect(kit.reads.some((r) => r.startsWith("/api/v1/stats/usage"))).toBe(
-				true,
-			),
-		);
-		expect(screen.queryByTestId("project-status")).toBeNull();
+		const alert = await screen.findByTestId("project-setup-failed");
+		expect(alert).toHaveTextContent("上次环境配置失败");
+		expect(alert).toHaveAttribute("href", "/t/T-7");
+		// 手机上按文档顺序排：在线程卡前面
+		expect(
+			alert.compareDocumentPosition(screen.getByTestId("project-recent")) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
 	});
 });
 
-describe("项目主页：最近线程与服务", () => {
-	it("最近线程最多 5 行，含归档线程；「查看全部」去线程子页", async () => {
+describe("项目主页：线程与服务", () => {
+	it("等你、出错、在跑在上面并数清几个；别的项目、归档与协调线程不算", async () => {
+		const now = Date.now();
 		indexStore.getState().setAll(
-			Array.from({ length: 6 }, (_, i) =>
-				th(`L${i}`, { lastPromptAt: 10 + i }),
+			[
+				th("A", { state: "awaiting_input", stateChangedAt: now }),
+				th("E", {
+					state: "error",
+					lastMessageAt: now,
+					error: { kind: "agent_failed", reason: "磁盘满了" },
+				}),
+				th("W", { state: "working", activity: "读 main.go" }),
+				th("P", { state: "provisioning" }),
+				th("X", { state: "awaiting_input", archivedAt: 3 }),
+				th("S", { state: "working", kind: "space" }),
+				th("O", { state: "awaiting_input", projectId: CORE.id }),
+			],
+			1,
+		);
+		mount(`/projects/${ORYN.id}`);
+		const card = await screen.findByTestId("project-recent");
+		expect(card.querySelector("h3")).toHaveTextContent(
+			"1 个等你，1 个出错，2 个在跑",
+		);
+		expect(focusRows().slice(0, 2)).toEqual([
+			["A", "wait"],
+			["E", "err"],
+		]);
+		const [a, e] = screen.getAllByTestId("project-focus-row");
+		expect(a).toHaveTextContent("等你");
+		expect(e).toHaveTextContent("磁盘满了");
+		expect(e).toHaveTextContent("出错");
+		expect(card).toHaveTextContent("读 main.go");
+	});
+
+	it("「最近」按最后活动新的在前，不放归档的，最多 8 行；「全部」去线程子页", async () => {
+		indexStore.getState().setAll(
+			Array.from({ length: 9 }, (_, i) =>
+				// 提示的先后与活动的先后相反：排的是活动
+				th(`L${i}`, { lastMessageAt: 100 + i, lastPromptAt: 50 - i }),
 			),
 			1,
 		);
-		kit.threads = [th("Z", { archivedAt: 50, lastPromptAt: 100 })];
+		kit.threads = [th("Z", { archivedAt: 50, lastMessageAt: 900 })];
 		mount(`/projects/${ORYN.id}`);
 		const card = await screen.findByTestId("project-recent");
 		await waitFor(() =>
@@ -319,11 +363,44 @@ describe("项目主页：最近线程与服务", () => {
 				within(card)
 					.getAllByTestId("project-thread-row")
 					.map((r) => r.dataset.thread),
-			).toEqual(["Z", "L5", "L4", "L3", "L2"]),
+			).toEqual(["L8", "L7", "L6", "L5", "L4", "L3", "L2", "L1"]),
 		);
-		expect(
-			within(card).getByRole("link", { name: "查看全部" }),
-		).toHaveAttribute("href", `/projects/${ORYN.id}/threads`);
+		expect(within(card).getByRole("link", { name: "全部" })).toHaveAttribute(
+			"href",
+			`/projects/${ORYN.id}/threads`,
+		);
+	});
+
+	it("在跑的太多先收起，点一下在原处全列出来；等你的一件不收", async () => {
+		const now = Date.now();
+		indexStore
+			.getState()
+			.setAll(
+				[
+					...Array.from({ length: 9 }, (_, i) =>
+						th(`A${i}`, { state: "awaiting_input", stateChangedAt: now - i }),
+					),
+					...Array.from({ length: 10 }, (_, i) =>
+						th(`W${i}`, { state: "working" }),
+					),
+				],
+				1,
+			);
+		mount(`/projects/${ORYN.id}`);
+		const more = await screen.findByRole("button", { name: "还有 6 个在跑" });
+		expect(focusRows().filter(([, k]) => k === "wait")).toHaveLength(9);
+		fireEvent.click(more);
+		expect(focusRows()).toHaveLength(19);
+		expect(screen.queryByRole("button", { name: /还有/ })).toBeNull();
+	});
+
+	it("只剩归档的线程：不说「还没有线程」", async () => {
+		indexStore.getState().setAll([], 1);
+		kit.threads = [th("Z", { archivedAt: 50 })];
+		mount(`/projects/${ORYN.id}`);
+		const card = await screen.findByTestId("project-recent");
+		await waitFor(() => expect(card).toHaveTextContent("线程都归档了"));
+		expect(card).not.toHaveTextContent(i18n.t("projectHome.noThreads"));
 	});
 
 	it("没有线程：说明与新建线程；没有服务时没有服务卡", async () => {
@@ -379,7 +456,10 @@ describe("项目主页：最近线程与服务", () => {
 		expect(rows).toHaveLength(1);
 		expect(rows[0]).toHaveTextContent("demo");
 		expect(rows[0]).toHaveTextContent("运行中");
-		expect(rows[0]).toHaveTextContent("跑通 demo");
+		expect(within(rows[0] as HTMLElement).getByRole("link")).toHaveAttribute(
+			"title",
+			"跑通 demo",
+		);
 		expect(within(rows[0] as HTMLElement).getByRole("link")).toHaveAttribute(
 			"href",
 			"/t/T-2",
