@@ -7,6 +7,7 @@ import { clearInlineImages } from "../lib/inline-image-cache";
 import { clearAskDrafts } from "./ask-drafts";
 import { clearAskSends } from "./ask-send";
 import { setJournalSession } from "./composer-journal";
+import { clearHeldAnswers } from "./held-answers";
 import { clearKeptDrafts } from "./kept-drafts";
 import { connectionStore } from "./stores";
 
@@ -17,6 +18,7 @@ const CURRENT = "oryn.askSession.current";
 export function clearAskState(): void {
 	clearAskDrafts();
 	clearAskSends();
+	clearHeldAnswers();
 	clearKeptDrafts();
 	clearInlineImages();
 	setJournalSession(null);

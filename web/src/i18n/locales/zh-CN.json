@@ -686,7 +686,26 @@
 			"notDone": "没办成，再试一次"
 		},
 		"tab": "有等你的",
-		"many": "999+ 件等你"
+		"many": "999+ 件等你",
+		"held": {
+			"undo": "撤回",
+			"can": "，3 秒内可以撤回",
+			"late": "已经送出去了，撤不回来了",
+			"unknown": "没连上，不知道撤回没有",
+			"wrote": "你写了：{{text}}",
+			"sep": "、",
+			"sending": "正在送",
+			"failed": "没送成",
+			"retry": "再送一次",
+			"maybe": "上次的可能已经送到",
+			"unsure": "不确定送到没有",
+			"again": "再答一次",
+			"stopped": "停下了，没有送出",
+			"expired": "过期了，没有送出",
+			"withdrawn": "它不问了，没有送出",
+			"dismiss": "知道了",
+			"prev": "上一件"
+		}
 	},
 	"botBranch": {
 		"backToMain": "回到 {{name}} 的主线"

@@ -626,6 +626,29 @@ export class RealtimeClient {
 		for (const cb of [...this.threadResultListeners]) cb(threadId);
 	}
 
+	/** 暂存的回答变了一条的监听者：收到 `held_answer.changed` 时调用。 */
+	private readonly heldAnswerListeners = new Set<
+		(a: Schemas["HeldAnswer"]) => void
+	>();
+	/** 断线期间可能漏了暂存回答的变化的监听者：每次连接建立时调用。 */
+	private readonly heldAnswersStaleListeners = new Set<() => void>();
+
+	/** 订阅「某条暂存的回答变了」。返回取消订阅。 */
+	onHeldAnswer(cb: (a: Schemas["HeldAnswer"]) => void): () => void {
+		this.heldAnswerListeners.add(cb);
+		return () => {
+			this.heldAnswerListeners.delete(cb);
+		};
+	}
+
+	/** 订阅「要重新对一次暂存的回答」。返回取消订阅。 */
+	onHeldAnswersStale(cb: () => void): () => void {
+		this.heldAnswersStaleListeners.add(cb);
+		return () => {
+			this.heldAnswersStaleListeners.delete(cb);
+		};
+	}
+
 	/** 项目待办变更的监听者：收到 `project_todos.changed`（带项目 id）与每次连接建立时（null = 全部项目）调用。 */
 	private readonly projectTodosListeners = new Set<
 		(projectId: string | null) => void
@@ -1257,6 +1280,7 @@ export class RealtimeClient {
 				this.emitSpaceNotesChanged(null);
 				this.emitOwnerQuestionsChanged();
 				this.emitThreadResultChanged(null);
+				for (const cb of [...this.heldAnswersStaleListeners]) cb();
 				this.emitProjectLinksChanged(null);
 				this.emitBoxesChanged();
 				this.emitAssistantIdentityChanged(null);
@@ -2040,6 +2064,9 @@ export class RealtimeClient {
 				return;
 			case "owner_questions.changed":
 				this.emitOwnerQuestionsChanged();
+				return;
+			case "held_answer.changed":
+				for (const cb of [...this.heldAnswerListeners]) cb(msg.answer);
 				return;
 			case "thread_result.changed":
 				this.emitThreadResultChanged(msg.threadId);
