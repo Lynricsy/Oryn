@@ -308,6 +308,8 @@ function LiveFrame({
 	const { t } = useTranslation();
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [visible, setVisible] = useState(false);
+	const revealed = useRef(false);
+	revealed.current = visible;
 	const [guarded, setGuarded] = useState(false);
 	const hint = useRef<HTMLDivElement>(null);
 	// 帧里有没保存的修改；有新版本在等它改完
@@ -368,6 +370,7 @@ function LiveFrame({
 
 		const reload = () => {
 			ready = false;
+			if (revealed.current) link.replace();
 			el.src = url;
 		};
 		// 帧里有没保存的修改时不换页面，那份草稿只在帧里：等它保存或放弃

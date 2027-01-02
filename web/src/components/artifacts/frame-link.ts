@@ -50,6 +50,8 @@ export class FrameLink {
 	// 选择模式要等帧加载完才能重发。帧换了页面、还没进入选择模式的这一段，点按和键盘会落到页面自己的按钮上，
 	// 所以给 iframe 加 `inert` 挡住，等页面处理过 `select-mode` 再放开
 	private loaded = false;
+	// 正在加载的页面要换掉一个看得见的旧页面
+	private replacing = false;
 	private guarded = false;
 	private focused = false;
 	// 转给页面、还没收到应答的点选：页面正好换掉时会丢，加载完补发
@@ -63,6 +65,14 @@ export class FrameLink {
 		const win = this.frame.contentWindow;
 		if (!win || event.source !== win) return;
 		const msg = parsePageMessage(event.data);
+		// 选择与评论模式下点击由 `guard` 挡着、由 `pick` 转交，页面不用再挡
+		if (msg?.kind === "arrived") {
+			const on = this.replacing && !this.mode?.mode;
+			// 答过才清，不看 `load`：两者从不同的路来，先后不定
+			this.replacing = false;
+			this.send({ kind: "replaced", on });
+			return;
+		}
 		if (!msg || msg.channel !== this.channel) return;
 		// 加载完之前的 `ready` 是 `pick` 提前打招呼引来的，可能还是旧页面的；加载完会再收到一次
 		if (msg.kind === "ready" && !this.loaded) return;
@@ -138,6 +148,11 @@ export class FrameLink {
 			this.guard();
 			if (this.loaded) this.send({ kind: "keep-scroll" });
 		}
+	}
+
+	/** 就要换掉眼前的页面：新页面据此在露出来之前不收点击。 */
+	replace(): void {
+		this.replacing = true;
 	}
 
 	/**

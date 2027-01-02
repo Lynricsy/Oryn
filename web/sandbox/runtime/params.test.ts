@@ -21,6 +21,8 @@ function setup(html: string, runtime = true) {
 		path: "index.html",
 		runtime,
 	});
+	// 一开头的 `arrived` 另测
+	posted.mockClear();
 	const deliver = (data: unknown) =>
 		page.dispatchEvent(
 			new page.MessageEvent("message", { data, source: parent }),
