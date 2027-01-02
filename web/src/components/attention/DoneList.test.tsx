@@ -23,6 +23,12 @@ import { notificationsStore } from "../../state/notifications";
 import { dropThreadStore, indexStore } from "../../state/stores";
 import { toastsStore } from "../../state/toasts";
 
+// 钉在当天下午：刚过零点时演示数据里还没有「今天」做完的活。
+// `mock/fixtures` 的 `NOW` 在载入时就定下，所以要赶在 import 之前；放进 `beforeEach`，夜里跑两边会对不上
+vi.hoisted(() => {
+	vi.setSystemTime(new Date().setHours(14, 37, 0, 0));
+});
+
 const ITER = "space:spc_01JD0000000000000000ITER01";
 
 let server: MockServer;
