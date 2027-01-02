@@ -222,3 +222,29 @@ test("附件还在传：先问，取消就什么都不动", async ({ page, hasTo
 		ask.getByRole("button", { name: "刷新" }).click(),
 	]);
 });
+
+test("有没保存的内容：只问一次，浏览器不再问第二遍", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(hasTouch, "和宽度无关");
+	await page.goto("/settings/assistant-gate");
+	const text = page.locator("main textarea:visible").first();
+	await text.click();
+	await page.keyboard.type("改了一点");
+	await updated(page);
+	await page.mouse.move(900, 400);
+	await tapRow(page);
+	const ask = page.getByRole("dialog");
+	await expect(ask).toContainText("没保存的内容会丢");
+	let again = 0;
+	page.on("dialog", (d) => {
+		again++;
+		void d.accept();
+	});
+	await Promise.all([
+		page.waitForEvent("load"),
+		ask.getByRole("button", { name: "刷新" }).click(),
+	]);
+	expect(again).toBe(0);
+});

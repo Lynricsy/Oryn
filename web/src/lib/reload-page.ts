@@ -4,7 +4,7 @@
 import type { TFunction } from "i18next";
 import { uploading } from "../state/live-attachments";
 import { confirmAction } from "./confirm";
-import { losesOnUnload } from "./leave-page";
+import { agreeToUnload, losesOnUnload } from "./leave-page";
 import { savePlace } from "./reload-place";
 
 const driving = new Set<() => boolean>();
@@ -34,8 +34,6 @@ export async function reloadPage(t: TFunction): Promise<void> {
 	)
 		return;
 	savePlace();
-	// 已经问过了，各处登记的「离开前询问」不再问第二遍
-	const quiet = (e: Event) => e.stopImmediatePropagation();
-	window.addEventListener("beforeunload", quiet, true);
+	agreeToUnload();
 	window.location.reload();
 }

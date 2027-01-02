@@ -128,6 +128,13 @@ export function commitFocusedField(): void {
 		flushSync(() => el.blur());
 }
 
+let agreed = false;
+
+/** 主人已经在页面里同意刷新了：下一次离开时浏览器不再问第二遍。 */
+export function agreeToUnload(): void {
+	agreed = true;
+}
+
 /** 记录改动，在捕获阶段监听，页面里 `stopPropagation` 不影响。返回卸载函数。 */
 export function installEditTracking(): () => void {
 	const note = (el: Element) => {
@@ -155,7 +162,11 @@ export function installEditTracking(): () => void {
 		if (text !== null) original.set(el, text);
 	};
 	const onBeforeUnload = (e: BeforeUnloadEvent) => {
-		if (losesOnUnload()) e.preventDefault();
+		// 启动时最先登记，别处登记的询问都排在它后面
+		if (agreed) {
+			agreed = false;
+			e.stopImmediatePropagation();
+		} else if (losesOnUnload()) e.preventDefault();
 	};
 	// 焦点进入 iframe 时本窗口失焦，activeElement 是那个 iframe
 	const onBlur = () => {
