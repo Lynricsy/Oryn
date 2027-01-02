@@ -356,11 +356,18 @@ func (s *Service) SendProfileMode(ctx context.Context, orbID string, p apigen.Li
 	return l.ctl.Call(cctx, string(apigen.MethodProfileMode), p, &res)
 }
 
-// DialDesk 在 orb 当前 link 上打开一条对接 screen 这块屏（空 = main）的 desk 流，读出 orbd 的应答行后返回该流
-// （之后是原始 RFB 字节）。无已 hello 的 link → ErrOrbNotReady；hello 未声明 desktop、或 screen 不是 main 而未声明
+// DeskConn 是已握手的桌面流。Clipboard 为真时，写方向须按帧发送。
+type DeskConn struct {
+	net.Conn
+	Clipboard bool
+	DisplayID string
+}
+
+// DialDesk 在 orb 当前 link 上打开一条对接 screen 这块屏（空 = main）的 desk 流，读出 orbd 的应答行后返回该流。
+// 无已 hello 的 link → ErrOrbNotReady；hello 未声明 desktop、或 screen 不是 main 而未声明
 // desktop-screens → ErrOrbdOutdated；orbd 拒绝或应答超时 → *DeskDialError（目标屏拉起失败为 screen_unavailable）。
 // 不检查 orb 状态（调用方先 EnsureUsable）。
-func (s *Service) DialDesk(ctx context.Context, orbID, screen string) (net.Conn, error) {
+func (s *Service) DialDesk(ctx context.Context, orbID, screen string, clipboard bool) (*DeskConn, error) {
 	l := s.currentLink(orbID)
 	if l == nil || !l.helloSeen() {
 		return nil, fmt.Errorf("%w: orb %s has no link", ErrOrbNotReady, orbID)
@@ -368,7 +375,7 @@ func (s *Service) DialDesk(ctx context.Context, orbID, screen string) (net.Conn,
 	if !slices.Contains(l.hello.Features, FeatureDesktop) {
 		return nil, ErrOrbdOutdated
 	}
-	hdr := link.StreamHeader{T: link.StreamDesk}
+	hdr := link.StreamHeader{T: link.StreamDesk, Clipboard: clipboard}
 	if screen = ScreenOr(screen); screen != MainScreen {
 		if !slices.Contains(l.hello.Features, FeatureDesktopScreens) {
 			return nil, ErrOrbdOutdated
@@ -421,7 +428,11 @@ func (s *Service) DialDesk(ctx context.Context, orbID, screen string) (net.Conn,
 		return nil, e
 	}
 	_ = st.SetReadDeadline(time.Time{})
-	return st, nil
+	conn := &DeskConn{Conn: st, Clipboard: clipboard && rep.Clipboard != nil && *rep.Clipboard}
+	if conn.Clipboard && rep.DisplayID != nil {
+		conn.DisplayID = *rep.DisplayID
+	}
+	return conn, nil
 }
 
 // HolderView 返回使用 Profile 的 orb 的展示形态：线程（按创建时间）、代表线程（最早创建）及其标题、开始使用的时间。

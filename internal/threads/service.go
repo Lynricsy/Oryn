@@ -26,6 +26,7 @@ import (
 	"github.com/Lynricsy/Oryn/internal/apigen"
 	"github.com/Lynricsy/Oryn/internal/billing"
 	"github.com/Lynricsy/Oryn/internal/orbs"
+	"github.com/Lynricsy/Oryn/internal/quota"
 	"github.com/Lynricsy/Oryn/internal/redact"
 	"github.com/Lynricsy/Oryn/internal/store"
 	"github.com/Lynricsy/Oryn/internal/store/db"
@@ -95,6 +96,8 @@ type Config struct {
 	ProjectTodosChanged func(projectID string)
 	// Billing 取一台 orb 在 at 时刻（毫秒）发出的一次模型请求的计费方式；nil = 都判断不了。
 	Billing func(orbID, provider, model string, at int64) billing.Mode
+	// RecoveryQuota 为 nil 时不登记、不查额度、不展示恢复记录。与用户的线程定时、崩溃续跑无关。
+	RecoveryQuota *quota.Service
 	// Swap 是 orb 热换的安全边界（M37，orynd.yaml swap 段）。
 	Swap SwapConfig
 }
@@ -1181,13 +1184,19 @@ func (s *Service) recompute(ctx context.Context, t *thread) bool {
 // 「已 idle 却未记未读」的中间态。调用方持有 t.mu。
 func (s *Service) saveState(ctx context.Context, t *thread, at int64, unread bool) error {
 	p := db.SetThreadStateParams{State: t.state, StateChangedAt: at, ID: t.id}
-	if !unread && t.result.pending == nil {
+	finishRecovery := s.cfg.RecoveryQuota != nil && t.state == StateAwaitingInput
+	if !unread && t.result.pending == nil && !finishRecovery {
 		return s.st.Q.SetThreadState(ctx, p)
 	}
 	var changed bool
 	err := s.st.Tx(ctx, func(q *db.Queries) error {
 		if err := q.SetThreadState(ctx, p); err != nil {
 			return err
+		}
+		if finishRecovery {
+			if _, err := q.FinishAnsweredRecovery(ctx, t.id); err != nil {
+				return err
+			}
 		}
 		if unread {
 			if err := q.SetThreadUnread(ctx, db.SetThreadUnreadParams{Unread: t.unread, ID: t.id}); err != nil {

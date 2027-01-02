@@ -891,6 +891,17 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 	for _, r := range reviewRows {
 		reviews[r.ThreadID] = s.reviewAPI(r)
 	}
+	var recoveries map[string]*apigen.ThreadRecovery
+	if s.showRecovery(ctx) {
+		rows, err := rq.ListThreadRecoveries(ctx, threadIDs)
+		if err != nil {
+			return nil, err
+		}
+		recoveries = make(map[string]*apigen.ThreadRecovery, len(rows))
+		for _, row := range rows {
+			recoveries[row.ThreadID] = recoverySummary(row)
+		}
+	}
 	// 批量查询成功时也缓存未失败的 orb；查询失败仍由 orbError 按需读。
 	reasons := map[string]*apigen.ThreadError{}
 	for i := range all {
@@ -929,6 +940,9 @@ func (s *Service) list(ctx context.Context, f ListFilter, includeBothArchived bo
 		}
 		api.Pulls = pulls[t.ID]
 		api.Review = reviews[t.ID]
+		if t.State != StateWorking {
+			api.Recovery = recoveries[t.ID]
+		}
 		api.GithubTask = tasks[t.ID]
 		if w, ok := works[workKey{t.ID, deref(t.ProjectID)}]; ok {
 			api.WorkState = workStateAPI(w)

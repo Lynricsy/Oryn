@@ -1177,6 +1177,10 @@ func (s *Server) init(ctx context.Context) error {
 	s.API.ProviderLogins = s.ProviderLogins
 	s.API.RelayQuotas = s.RelayQuotas
 	s.API.Quota = quota.New(s.quotaSources())
+	// 调度只跟随线程服务的 RecoveryQuota；未启用时清掉之前遗留的意图，不能在将来开通时复活。
+	if err := s.Threads.StartRecovery(ctx, s.Stats.Budget); err != nil {
+		return err
+	}
 	s.API.Payments = &api.PaymentsDeps{Service: pay}
 	s.API.OnePassword = &api.OnePasswordDeps{Service: s.OnePassword}
 	s.API.Artifacts = &api.ArtifactsDeps{Service: s.Artifacts, Host: frames, Render: renderer}
