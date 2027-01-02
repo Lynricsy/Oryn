@@ -3962,6 +3962,30 @@ func (e LoginRecoveryDecisionAction) Valid() bool {
 	}
 }
 
+// Defines values for LoginRecoveryResultStatus.
+const (
+	LoginChanged   LoginRecoveryResultStatus = "changed"
+	LoginContinued LoginRecoveryResultStatus = "continued"
+	LoginDismissed LoginRecoveryResultStatus = "dismissed"
+	LoginFailed    LoginRecoveryResultStatus = "failed"
+)
+
+// Valid indicates whether the value is a known member of the LoginRecoveryResultStatus enum.
+func (e LoginRecoveryResultStatus) Valid() bool {
+	switch e {
+	case LoginChanged:
+		return true
+	case LoginContinued:
+		return true
+	case LoginDismissed:
+		return true
+	case LoginFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MainMessageSource.
 const (
 	MainMessageSourceFallback MainMessageSource = "fallback"
@@ -18625,6 +18649,17 @@ type LoginRecoveryDecision struct {
 // LoginRecoveryDecisionAction defines model for LoginRecoveryDecision.Action.
 type LoginRecoveryDecisionAction string
 
+// LoginRecoveryResult defines model for LoginRecoveryResult.
+type LoginRecoveryResult struct {
+	// Reason changed 为 recovery_changed；failed 为 storage_error。不含错误原文。
+	Reason   *string                   `json:"reason,omitempty"`
+	Status   LoginRecoveryResultStatus `json:"status"`
+	ThreadID string                    `json:"threadId"`
+}
+
+// LoginRecoveryResultStatus defines model for LoginRecoveryResult.Status.
+type LoginRecoveryResultStatus string
+
 // MainMessage 主线里发给主人的一条消息（M41）
 type MainMessage struct {
 	// AnchorEntryID `source = fallback` 时是承载正文的 assistant 条目 id；每日回顾重试后仍没写成的告知是那次运行的 id（`brr_`），正文取 `text`
@@ -24105,9 +24140,12 @@ type RecoveryCodes struct {
 
 // RecoveryNotice 额度提醒的结构化快照，站内按它生成本地文案，body 为空。count 是提醒时同组可通知任务数。
 type RecoveryNotice struct {
-	Count  int    `json:"count"`
-	Phase  string `json:"phase"`
-	Reason string `json:"reason"`
+	Count int    `json:"count"`
+	Phase string `json:"phase"`
+
+	// Provider 发生错误时的供应商标识，不是账号或密钥
+	Provider string `json:"provider"`
+	Reason   string `json:"reason"`
 
 	// ResumeAt UTC 毫秒时间戳
 	ResumeAt *TimestampMs `json:"resumeAt,omitempty"`

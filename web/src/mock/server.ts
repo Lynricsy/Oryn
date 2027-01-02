@@ -3862,7 +3862,7 @@ export class MockServer {
 					return bad();
 				seen.add(item.threadId);
 			}
-			const skipped: string[] = [];
+			const results = [];
 			for (const { threadId, id, revision } of items) {
 				const t = this.threads.get(threadId);
 				const r = t?.recovery;
@@ -3879,9 +3879,17 @@ export class MockServer {
 						(action === "continue" && r.reason === "login_dismissed")
 					)
 				) {
-					skipped.push(threadId);
+					results.push({
+						threadId,
+						status: "changed",
+						reason: "recovery_changed",
+					});
 					continue;
 				}
+				results.push({
+					threadId,
+					status: action === "continue" ? "continued" : "dismissed",
+				});
 				this.upsertThread({
 					...t,
 					recovery:
@@ -3900,7 +3908,7 @@ export class MockServer {
 								},
 				});
 			}
-			return json(skipped);
+			return json(results);
 		}
 		const stopRecovery = /^threads\/([^/]+)\/recovery\/stop$/.exec(p);
 		if (stopRecovery && m === "POST") {
@@ -3919,12 +3927,14 @@ export class MockServer {
 					400,
 				);
 			const { recovery, ...rest } = thread;
-			if (
-				!recovery?.actions.includes("stop_waiting") ||
-				id !== recovery.id ||
-				revision !== recovery.revision
-			)
-				return json({ code: "recovery_changed", message: "等待已变化" }, 409);
+			const stale = (code: string) => json({ code, message: code }, 409);
+			if (!recovery) return stale("recovery_gone");
+			if (id !== recovery.id) return stale("recovery_replaced");
+			if (!recovery.actions.includes("stop_waiting"))
+				return stale(
+					recovery.phase === "resuming" ? "recovery_sent" : "recovery_gone",
+				);
+			if (revision !== recovery.revision) return stale("recovery_changed");
 			this.upsertThread(rest);
 			return new Response(null, { status: 204 });
 		}

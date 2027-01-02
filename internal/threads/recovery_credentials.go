@@ -54,41 +54,37 @@ func (s *Service) ListLoginRecoveries(ctx context.Context, provider string) ([]a
 	return out, nil
 }
 
-// DecideLoginRecoveries 仅操作眼前这一代。整批共用一次事务；过期的行不阻碍其它行。
-func (s *Service) DecideLoginRecoveries(ctx context.Context, in apigen.LoginRecoveryDecision) ([]string, error) {
-	if !s.RecoveryEnabled() {
+// 每条独立执行一次条件更新，受理与版本核对在同一条语句里。某条写失败不回滚已受理项。
+func (s *Service) DecideLoginRecoveries(ctx context.Context, in apigen.LoginRecoveryDecision) ([]apigen.LoginRecoveryResult, error) {
+	if !s.RecoveryEnabled() || !in.Action.Valid() {
 		return nil, ErrNotFound
 	}
-	skipped, changed := []string{}, []string{}
-	now := s.now()
-	err := s.st.Tx(ctx, func(q *db.Queries) error {
-		for _, r := range in.Items {
-			var n int64
-			var err error
-			switch in.Action {
-			case apigen.LoginRecoveryContinue:
-				n, err = q.ContinueLoginRecovery(ctx, db.ContinueLoginRecoveryParams{Provider: in.Provider, ThreadID: r.ThreadID, ID: r.ID, Revision: r.Revision, Now: now})
-			case apigen.LoginRecoveryDismiss:
-				n, err = q.DismissLoginRecovery(ctx, db.DismissLoginRecoveryParams{Provider: in.Provider, ThreadID: r.ThreadID, ID: r.ID, Revision: r.Revision})
-			default:
-				return ErrNotFound
-			}
-			if err != nil {
-				return err
-			}
-			if n == 0 {
-				skipped = append(skipped, r.ThreadID)
-			} else {
-				changed = append(changed, r.ThreadID)
-			}
+	out := make([]apigen.LoginRecoveryResult, len(in.Items))
+	var changed []string
+	for i, r := range in.Items {
+		result := &out[i]
+		result.ThreadID = r.ThreadID
+		var n int64
+		var err error
+		if in.Action == apigen.LoginRecoveryContinue {
+			n, err = s.st.Q.ContinueLoginRecovery(ctx, db.ContinueLoginRecoveryParams{Provider: in.Provider, ThreadID: r.ThreadID, ID: r.ID, Revision: r.Revision, Now: s.now()})
+			result.Status = apigen.LoginContinued
+		} else {
+			n, err = s.st.Q.DismissLoginRecovery(ctx, db.DismissLoginRecoveryParams{Provider: in.Provider, ThreadID: r.ThreadID, ID: r.ID, Revision: r.Revision})
+			result.Status = apigen.LoginDismissed
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		switch {
+		case err != nil:
+			slog.Warn("写入登录后额度决定失败", "thread", r.ThreadID, "err", err)
+			result.Status, result.Reason = apigen.LoginFailed, new("storage_error")
+		case n == 0:
+			result.Status, result.Reason = apigen.LoginChanged, new(CodeRecoveryChanged)
+		default:
+			changed = append(changed, r.ThreadID)
+		}
 	}
 	s.publishRecoveries(changed)
-	return skipped, nil
+	return out, nil
 }
 
 // 换凭据不代表额度已恢复。保留原来的期限和组，只有新读数明确可用才提前排队。

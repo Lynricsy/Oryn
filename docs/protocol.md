@@ -7876,7 +7876,7 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 
 ### 停止等待与主人接管
 
-`POST /api/v1/threads/{id}/recovery/stop` 仅限主人网页会话和设备。按当前 `Thread.recovery` 传 `{id, revision}`，只在 `actions` 含 `stop_waiting` 时显示。成功返回 204，不启动环境；等待已换代、版本已变、已发出或已结束返回 409 `recovery_changed`，刷新后再决定。已发出的回合仍按原回合标识停止，旧卡不会中断新回合。
+`POST /api/v1/threads/{id}/recovery/stop` 仅限主人网页会话和设备。按当前 `Thread.recovery` 传 `{id, revision}`，只在 `actions` 含 `stop_waiting` 时显示。成功返回 204，不启动环境。409 区分 `recovery_changed`（同轮版本已变）、`recovery_replaced`（已换轮）、`recovery_sent`（已发出）、`recovery_gone`（已不在等），刷新后再决定。已发出的回合仍按原回合标识停止，旧卡不会中断新回合。
 
 发消息或插话在等暂存作答确认前先挡住自动接续，实际受理时才撤销旧等待。普通输入当场拒绝不撤，已受理的同键重发不再撤一次。接管后唤醒失败会提示还没发出去，留在原队列可取回。手动重试、换模型或角色、回退、切分支、压缩、交接都接管；新建独立会话不接管。归档（含标交付）和手动停机与撤销一起提交；取消归档、重新开机不恢复旧登记。闲置冻结和停机保留等待。
 
@@ -7889,9 +7889,9 @@ agent 工作时主人发的消息，默认先在旁边回答、不打断主任�
 - 同一供应商成功换账号或密钥时，`reason` 变为 `credential_changed` 或 `key_changed`，经 `index.patch` 更新。重读仍不确定是 `credential_unknown` 或 `key_unknown`，保留已知的 `resumeAt`；两种情况都不重置 `since` 和次数。读数确认可用后仍按同组先一条、成功后最多三条安排。换模型或供应商属于接管。
 - `signed_out` 停下后，登录成功只把原因改为 `login_ready`，不自动开始。以下两个接口仅限主人网页和设备，按实际供应商标识查询（设备码 `openai-codex-device` 对应 `openai-codex`，`anthropic-long-lived` 对应 `anthropic`）。
 - `GET /api/v1/recovery/login?provider=...`（`listLoginRecoveries`）返回 `[{threadId,id,revision,title}]`，数量取数组长度。只在登录成功处展示。不提醒的卡不在此列。
-- `POST /api/v1/recovery/login`（`decideLoginRecoveries`）传 `{provider,action,items:[{threadId,id,revision}]}`，`continue` 传全部或选中的卡，`dismiss` 关闭这批提示。空列表、重复线程、缺版本返回 400。成功返回未应用的线程 ID 数组（旧版本、已归档或供应商不符），其余同事务生效。`login_dismissed` 仍可从线程原卡用最新版本继续。主人主动继续后为 `login_continue`，重新核额，仍检查预算、父链和工具重放安全性。模拟数据 `oryn.mock.recovery=login_ready`。
+- `POST /api/v1/recovery/login`（`decideLoginRecoveries`）传 `{provider,action,items:[{threadId,id,revision}]}`，`continue` 传全部或选中的卡，`dismiss` 关闭这批提示。空列表、重复线程、缺版本返回 400。按请求顺序返回 `[{threadId,status,reason?}]`。每条独立核对：`continued`（已安排，不代表已送到模型）、`dismissed`（已关闭）、`changed/recovery_changed`（旧版本、已接手、已归档或供应商不符，不算出错）、`failed/storage_error`（该条写失败）。`login_dismissed` 仍可从线程原卡用最新版本继续。主人主动继续后为 `login_continue`，重新核额，仍检查预算、父链和工具重放安全性。模拟数据 `oryn.mock.recovery=login_ready`。
 - `Schedule` 和 `ThreadScheduleSummary` 的 `quotaWait` 表示待补的一次性定时，只含 `reason` 与可选的 `resumeAt`，不显示内部下一次复查时间。运行记录 `skipped` 的 `error` 为 `quota_waiting` 或 `quota_stopped: <原因>`（包括 `thread_archived`、`owner_completed`）；未知原因按未跑成展示，不直接显示代码。删除线程照常级联清理。
-- 等待不算完成或出错。派发只在原操作记录补一条 UTC 进展，不开启回合；最终再按原登记结算。普通等待、加入队列、自动恢复以及补跑延期不另通知。核实超过三分钟仍无法确认且回合确已停下，才按原开关提醒一次，确认等待后补一次进展。同组停下只提醒一次。站内 `Notification.recovery` 返回 `{phase,reason,count,resumeAt?}`，`body` 为空；对外通知渠道保留可读短句。时间戳均为 UTC 毫秒，由客户端按当地时间显示。`view_budget`、`view_environment`、`view_previous` 是查看动作，`continue` 是登录后的主动继续，不等同于手动 `retry`。
+- 等待不算完成或出错。派发只在原操作记录补一条 UTC 进展，不开启回合；最终再按原登记结算。普通等待、加入队列、自动恢复以及补跑延期不另通知。核实超过三分钟仍无法确认且回合确已停下，才按原开关提醒一次，确认等待后补一次进展。同组停下只提醒一次。站内 `Notification.recovery` 返回 `{provider,phase,reason,count,resumeAt?}`，`provider` 是发生错误时的供应商标识。`body` 为空；对外通知渠道保留可读短句。时间戳均为 UTC 毫秒，由客户端按当地时间显示。`view_budget`、`view_environment`、`view_previous` 是查看动作，`continue` 是登录后的主动继续，不等同于手动 `retry`。
 
 ## 换人查
 

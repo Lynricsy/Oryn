@@ -122,7 +122,12 @@ func (w *recoveryWorker) checkInitialRecovery(ctx context.Context, t *thread, r 
 	return err
 }
 
-const CodeRecoveryChanged = "recovery_changed"
+const (
+	CodeRecoveryChanged  = "recovery_changed"
+	CodeRecoveryReplaced = "recovery_replaced"
+	CodeRecoverySent     = "recovery_sent"
+	CodeRecoveryGone     = "recovery_gone"
+)
 
 // CodeQuotaWaiting 表示工作线程还在等额度，自动消息未受理，原来的派发和恢复登记不变。
 const CodeQuotaWaiting = "quota_waiting"
@@ -144,7 +149,21 @@ func (s *Service) StopWaitingRecovery(ctx context.Context, id string, req apigen
 			return err
 		}
 		if n == 0 {
-			return errf(CodeRecoveryChanged, "等待已变化或已发出，请刷新后操作；正在执行的回合请使用停止")
+			current, err := q.GetThreadRecovery(ctx, id)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				return errf(CodeRecoveryGone, CodeRecoveryGone)
+			case err != nil:
+				return err
+			case current.ID != req.ID:
+				return errf(CodeRecoveryReplaced, CodeRecoveryReplaced)
+			case current.DueAt == nil:
+				return errf(CodeRecoveryGone, CodeRecoveryGone)
+			case current.SentAt != nil:
+				return errf(CodeRecoverySent, CodeRecoverySent)
+			default:
+				return errf(CodeRecoveryChanged, CodeRecoveryChanged)
+			}
 		}
 		return t.cancelWaitingResult(ctx, q)
 	})

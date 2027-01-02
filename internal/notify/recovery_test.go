@@ -169,6 +169,7 @@ func TestRecoveryNoticeSnapshot(t *testing.T) {
 	require.NotNil(t, ns[0].Recovery)
 	require.Equal(t, 3, ns[0].Recovery.Count)
 	require.Equal(t, "attempt_limit", ns[0].Recovery.Reason)
+	require.Equal(t, "private-provider", ns[0].Recovery.Provider)
 	rows := f.notifications()
 	require.Len(t, rows, 1)
 	require.Contains(t, rows[0].Body, "3")

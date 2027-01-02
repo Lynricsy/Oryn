@@ -81,9 +81,9 @@ func stoppedNoticeID(r *db.ThreadRecovery) string {
 	return recoveryNoticeID(fmt.Sprintf("stop:%q:%d:%q:%s", r.Provider, window, deref(r.WindowScope), round))
 }
 
-// 站内只带固定码、数量和时间，不把推送短句、供应商或者报错原文当作协议。
+// 保留当时的供应商标识，不把账号、推送短句或报错原文当作协议。
 func (s *Service) recoveryMetadata(ctx context.Context, r *db.ThreadRecovery) apigen.RecoveryNotice {
-	n := apigen.RecoveryNotice{Phase: r.Phase, Reason: r.Reason, Count: 1, ResumeAt: r.ResumeAt}
+	n := apigen.RecoveryNotice{Provider: r.Provider, Phase: r.Phase, Reason: r.Reason, Count: 1, ResumeAt: r.ResumeAt}
 	if r.Phase == "stopped" {
 		start := r.Since - r.Since%checkingGrace.Milliseconds()
 		var window int64

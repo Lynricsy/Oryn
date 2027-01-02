@@ -40,13 +40,17 @@ it("登录聚合关闭后单卡仍可继续，旧卡不能重复触发", async (
 		)?.json();
 	const rows = await list();
 	expect(rows).toHaveLength(1);
-	expect(await apply("dismiss", rows)).toEqual([]);
+	expect(await apply("dismiss", rows)).toEqual([
+		{ threadId: MAIN_THREAD, status: "dismissed" },
+	]);
 	expect(await list()).toEqual([]);
-	expect(await apply("continue", rows)).toEqual([MAIN_THREAD]);
+	expect(await apply("continue", rows)).toEqual([
+		{ threadId: MAIN_THREAD, status: "changed", reason: "recovery_changed" },
+	]);
 	const card = (await read()).recovery;
 	expect(card?.actions).toContain("continue");
 	expect(await apply("continue", [{ ...card, threadId: MAIN_THREAD }])).toEqual(
-		[],
+		[{ threadId: MAIN_THREAD, status: "continued" }],
 	);
 	expect((await read()).recovery?.phase).toBe("waiting");
 });
