@@ -96,7 +96,7 @@ export function KeptCodeList({
 			<div
 				className="overflow-y-auto overscroll-contain rounded-md border border-border bg-inset px-3"
 				style={{
-					height: `min(calc(${rows} * 3.5rem + 2px), 20rem, 40dvh)`,
+					height: `min(calc(${rows} * 3.5rem + 2px), 20rem, 40dvh, var(--dialog-room))`,
 				}}
 			>
 				{list.isError ? (

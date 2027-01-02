@@ -27,6 +27,7 @@ const WEBKIT = [
 	"follow-end.e2e.ts",
 	"home-send.e2e.ts",
 	"lightbox-fit.e2e.ts",
+	"kept-code-list.e2e.ts",
 	"project-settings.e2e.ts",
 	"rail-ask.e2e.ts",
 	"scroll-up.e2e.ts",
