@@ -230,7 +230,7 @@ export function ProjectShell({
 				}}
 			/>
 			<div
-				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "overflow-y-auto"}`}
+				className={`min-h-0 flex-1 ${PAGE_PAD} ${fill ? "overflow-hidden" : "pb-page! overflow-y-auto"}`}
 			>
 				{!fill && <PageTop />}
 				<div

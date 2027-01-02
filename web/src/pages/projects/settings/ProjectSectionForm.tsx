@@ -3,7 +3,7 @@
  * 没动过的跟着服务端值走，同一字段别处也改了就先让主人选（`lib/field-edits.ts`）。
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { Project } from "../../../api/client";
 import { qk, useBrowserProfiles } from "../../../api/queries";
@@ -16,6 +16,7 @@ import {
 	useFieldEdits,
 } from "../../../lib/field-edits";
 import { useUnsaved } from "../../../lib/leave-page";
+import { useKeyboardReveal } from "../../../lib/use-keyboard-reveal";
 import {
 	FIELD_GROUPS,
 	FIELD_LABEL,
@@ -59,6 +60,8 @@ export function ProjectSectionForm({
 	const save = useAsync();
 	const { clear } = save;
 	useUnsaved(dirty);
+	const ref = useRef<HTMLFormElement>(null);
+	useKeyboardReveal(ref);
 	// 没有要存的了，上一次没存成的原因也不用留着
 	useEffect(() => {
 		if (!dirty) clear();
@@ -70,6 +73,7 @@ export function ProjectSectionForm({
 	);
 	return (
 		<form
+			ref={ref}
 			data-draft-kept=""
 			className={SAVE_BAR_ROOM}
 			onSubmit={(e) => {

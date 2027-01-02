@@ -175,3 +175,55 @@ test("不认 field-sizing 的浏览器：介绍有几行就露几行，改短了
 	await box.fill("短");
 	expect((await size()).shown).toBeLessThan(40);
 });
+
+test("软键盘弹出：正在写的脚本框滚到键盘和保存条上面，条贴着键盘", async ({
+	page,
+	hasTouch,
+}) => {
+	test.skip(!hasTouch, "只有触屏弹软键盘");
+	// Chromium 没有软键盘：换上高度可以改的视觉视口，走和真机一样的 resize
+	await page.addInitScript(() => {
+		const vv = Object.assign(new EventTarget(), {
+			height: innerHeight,
+			width: innerWidth,
+			scale: 1,
+			offsetTop: 0,
+			offsetLeft: 0,
+			pageTop: 0,
+			pageLeft: 0,
+		});
+		Object.defineProperty(window, "visualViewport", { value: vv });
+	});
+	await page.goto(ENV);
+	const box = page.getByLabel("初始化脚本");
+	await expect(box).toBeVisible();
+	await expect(page.getByTestId("env-snapshots")).toContainText("份");
+	await expect(page.getByText(/存着 \d+ 份/)).toBeVisible();
+	await box.evaluate((e) => {
+		e.scrollIntoView({ block: "end" });
+		(e as HTMLElement).focus({ preventScroll: true });
+	});
+	const KEYBOARD = 380;
+	await page.evaluate((kb) => {
+		const vv = window.visualViewport as unknown as { height: number };
+		vv.height = innerHeight - kb;
+		window.visualViewport?.dispatchEvent(new Event("resize"));
+	}, KEYBOARD);
+	await page.keyboard.type("x");
+	const view = page.viewportSize();
+	if (!view) throw new Error("没有视口");
+	const keyboardTop = view.height - KEYBOARD;
+	const save = page
+		.getByTestId("save-bar")
+		.getByRole("button", { name: "保存" });
+	await expect
+		.poll(async () => {
+			const b = await save.boundingBox();
+			return b ? Math.abs(keyboardTop - 23 - b.y - b.height) : 999;
+		})
+		.toBeLessThan(3);
+	const b = await save.boundingBox();
+	const r = await box.boundingBox();
+	expect(r && b && r.y + r.height).toBeLessThanOrEqual(b?.y ?? 0);
+	expect(r?.y).toBeGreaterThan(0);
+});

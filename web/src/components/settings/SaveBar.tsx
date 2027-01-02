@@ -1,5 +1,5 @@
 /**
- * 保存条：表单改过才从卡底浮出来，写明改了哪几项；卡比窗口长时贴着窗口底边（手机上让开屏幕底部的横条，弹出键盘时贴着键盘）。
+ * 保存条：表单改过才从卡底浮出来，写明改了哪几项；卡比窗口长时贴着窗口底边（屏幕底部的横条和手机键盘由滚动区的 `pb-page` 让开）。
  * 放在 `<form>` 里、作为卡内最后一块；「保存」是提交按钮。没存成时不收，原因写在条里。
  */
 import { type ReactNode, useEffect, useRef } from "react";
@@ -64,7 +64,7 @@ export function SaveBar({
 			ref={bar}
 			data-testid="save-bar"
 			inert={!open}
-			className={`sticky bottom-keyboard z-10 -mx-3 grid transition-[grid-template-rows,margin-bottom,opacity,translate] duration-180 ease-out motion-reduce:transition-none ${shown ? "-mb-3 grid-rows-[1fr]" : "mb-0 translate-y-2 grid-rows-[0fr] opacity-0"}`}
+			className={`sticky bottom-0 z-10 -mx-3 grid transition-[grid-template-rows,margin-bottom,opacity,translate] duration-180 ease-out motion-reduce:transition-none ${shown ? "-mb-3 grid-rows-[1fr]" : "mb-0 translate-y-2 grid-rows-[0fr] opacity-0"}`}
 		>
 			{/* 收放时要裁；浮出后铺到卡边，阴影不会在卡里面被切出一道线。留白放在再里面一层，高度才能从 0 起 */}
 			<div className="min-h-0 overflow-hidden">
