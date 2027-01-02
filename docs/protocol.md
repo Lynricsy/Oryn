@@ -96,7 +96,7 @@ M3 只新增两条通道：终端走现有 agent 流（WS `cmd` / `frame` 透传
 |`GET /api/v1/orbs/{id}/git/diff`|`getOrbGitDiff`|`root?` 或 `mount?`, `scope?`, `commit?`, `base?`, `path`, `oldPath?`, `context?`, `bg?`|`GitFileDiff`|
 |`GET /api/v1/orbs/{id}/git/snapshot-diff`|`getOrbGitSnapshotDiff`|`thread?`, `turn`, `root?` 或 `mount?`, `path?`, `oldPath?`, `context?`|`GitSnapshotDiff`|
 |`GET /api/v1/orbs/{id}/git/commits`|`listOrbGitCommits`|`root?`, `base?`, `limit?`(默认 100，≤200)|`GitCommitList`|
-|`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）|`GitTurnList`|
+|`GET /api/v1/orbs/{id}/git/turns`|`listOrbGitTurns`|`thread?`, `undos?`（只要撤回记录）, `lines?`（可重复，最多 50 个轮次：另数这几轮的行数）|`GitTurnList`|
 |`GET /api/v1/orbs/{id}/git/turn-ship`|`getOrbTurnShip`|`thread?`, `turn`, `base?`, `bases?`|`GitTurnShip`|
 |`GET /api/v1/orbs/{id}/git/turn-shipped`|`getOrbTurnShipped`|`thread?`, `turn`, `base?`, `bases?`|`GitTurnShipped`|
 |`POST /api/v1/orbs/{id}/git/turn-undo/preview`|`previewOrbTurnUndo`|`thread?`；`TurnUndoPreviewRequest{turns[]}`|`TurnUndoPreview`|
@@ -2762,7 +2762,9 @@ M52 起它有 `create_thread.files`，规则同上（本对话的文件与共享
 
 ## 对话目录
 
-按提问分段的滚动条、手机上的回翻把手与「我的提问」列表的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, edited, stopped?}[]}`，实现在 `internal/search/outline.go`。
+按提问分段的滚动条、手机上的回翻把手与「我的提问」列表的数据源：`GET /api/v1/threads/{id}/outline` -> `ThreadOutline{turns: {entryId, seq, at?, text, chars, edited, files?, paths?, tookMs?, stopped?}[]}`，实现在 `internal/search/outline.go`。
+
+`files`、`paths` 来自编辑工具的记录，同一个文件改几次只算一个，不给行数；`tookMs` 是 agent 干活的时间，停下来等话的空档不算。行数要看 `GET orbs/{id}/git/turns?lines=<entryId>`：第一次要逐轮比内容，比只数文件慢几倍，所以界面只对看得见的那几问去要，一批 8 问；环境没在跑时不问，只写文件。
 
 - 范围：该线程活动分支上主人的提问，按 `seq` 升序一次给全；回退后舍弃的分支不算。连着发的几条算一次，取第一条。
 - 自动消息（别的线程、协调者、定时任务、omp 注入等，口径同网页的 `parseAutoMessage`）不算提问，正文不出现在结果里，只计入所在那一轮的字数。以 `[Oryn ` 或 `[Oryn] ` 开头的一律当自动消息，比网页判得宽：主人自己这样开头打的字只是不进目录。
