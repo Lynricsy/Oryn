@@ -34,6 +34,7 @@ const WEBKIT = [
 	"scroll-up.e2e.ts",
 	"step-head.e2e.ts",
 	"touch-stall.e2e.ts",
+	"title-menu.e2e.ts",
 	"toast-dialog.e2e.ts",
 ];
 const touch = {
