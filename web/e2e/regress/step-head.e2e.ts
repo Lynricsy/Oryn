@@ -200,8 +200,9 @@ test("上下键：键盘走到标题上才换步骤，鼠标点过的照常滚�
 	await expect(last).toBeFocused();
 
 	// 从键盘走过来的：往上换一步，那一步滚进来，外壳不动
-	await page.keyboard.press("Shift+Tab");
+	// 先往后再回来：Safari 点过按钮后往回按，从按钮里被点的字算起，退回的还是它自己
 	await page.keyboard.press("Tab");
+	await page.keyboard.press("Shift+Tab");
 	await expect(last).toBeFocused();
 	for (let i = 0; i < 25; i++) await page.keyboard.press("ArrowUp");
 	const target = head(card(page, ids[4] ?? ""));
@@ -246,4 +247,38 @@ test("命令里喂了 100 行正文：点开的头一帧就是收好的", async 
 		return promise;
 	});
 	expect(Math.max(...tall)).toBeLessThanOrEqual(1);
+});
+
+test("后台任务没成：瓷片上的角标不被卡边裁掉", async ({ page }) => {
+	await open(page);
+	await page.waitForFunction(() => "__orynMock" in globalThis);
+	await page.evaluate((id) => {
+		const mock = (
+			globalThis as unknown as {
+				__orynMock: { appendEntry(id: string, message: unknown): string };
+			}
+		).__orynMock;
+		mock.appendEntry(id, {
+			role: "custom",
+			customType: "async-result",
+			display: true,
+			content:
+				"<system-notice>\nBackground job e2e has failed.\n1 failed\n</system-notice>",
+			details: {
+				jobs: [
+					{ jobId: "e2e", type: "bash", status: "failed", durationMs: 42_000 },
+				],
+			},
+			timestamp: Date.now(),
+		});
+	}, WORK);
+	const event = page.getByTestId("job-event").last();
+	await expect(event.locator(".tl-mark")).toBeVisible();
+	const spare = await event.evaluate((el) => {
+		const mark = el.querySelector(".tl-mark");
+		if (!mark) throw new Error("没有角标");
+		const box = el.getBoundingClientRect();
+		return box.bottom - el.clientTop - mark.getBoundingClientRect().bottom;
+	});
+	expect(spare).toBeGreaterThanOrEqual(0);
 });

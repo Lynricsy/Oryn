@@ -540,10 +540,15 @@ button.rs-paper[data-hidden] {
 	}
 }
 /* 后台任务的回音：和步骤同一种声音 */
+:root [data-testid="job-event"] {
+	margin-left: -7px;
+}
+
+/* 角标挂在瓷片外 5px：上下左右留够，不被卡边裁平 */
 :root [data-testid="job-event"] > :first-child {
-	min-height: var(--row);
+	min-height: 36px;
 	gap: 8px;
-	padding: 0;
+	padding: 0 10px 0 6px;
 	background: none;
 }
 
