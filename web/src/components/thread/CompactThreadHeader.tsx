@@ -280,7 +280,8 @@ export function CompactThreadHeader({
 			...pick(["fork", "attachments"]),
 			{ key: "more", icon: "more", label: t("titleMenu.more"), children: more },
 		],
-		pick(["archiveShipped", "delete"]),
+		pick(["archiveShipped"]),
+		pick(["delete"]),
 	];
 
 	// 状态行：线程的状态再多也只挤在胶囊第二行，按 Space / 项目 / 运行环境 / 定时 / 公开 的顺序
