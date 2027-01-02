@@ -34,7 +34,7 @@ export type AskAnswerSend = (reply: Reply, done: string, said?: string) => void;
 const PICK =
 	"flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-md px-3.5 py-2 text-left text-sm pointer-coarse:min-h-12";
 const PICK_BOX =
-	"rounded-md border transition-[background-color,border-color,scale,opacity] duration-150 active:scale-[0.985]";
+	"rounded-md border transition-[background-color,border-color,scale,opacity] duration-150 live:active:scale-[0.985]";
 
 const FIELD =
 	"w-full rounded-md border border-border bg-panel px-3.5 text-fg text-sm outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-faint focus:border-accent focus:shadow-[0_0_0_3px_color-mix(in_oklab,var(--accent)_16%,transparent)] pointer-coarse:text-base";
@@ -203,7 +203,7 @@ function Fields({
 							<div
 								key={o.label}
 								data-ask-block=""
-								className={`${PICK_BOX} flex min-w-0 flex-col ${on ? "border-accent bg-accent-soft" : "border-border bg-panel hover:border-border-strong hover:bg-hover"} ${busy && !on ? "opacity-50" : ""}`}
+								className={`${PICK_BOX} flex min-w-0 flex-col ${on ? "border-accent bg-accent-soft" : "border-border bg-panel live:hover:border-border-strong live:hover:bg-hover"} ${busy && !on ? "opacity-50" : ""}`}
 							>
 								<button
 									type="button"

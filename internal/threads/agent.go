@@ -1588,6 +1588,11 @@ func (s *Service) onFrame(ctx context.Context, t *thread, orbID string, line []b
 	switch env.Type {
 	case "agent_start":
 		t.settled, t.resettle, t.began = false, false, true
+		if s.cfg.RecoveryQuota != nil && t.kind == KindWork {
+			if err := s.st.Q.MarkRecoveryActivity(ctx, t.id); err != nil {
+				slog.Warn("记录额度接续活动失败", "thread", t.id, "err", err)
+			}
+		}
 		s.clearCrashLocked(t)
 		resetTurnTagLocked(t, false)
 		t.advisorTurnStartLocked()

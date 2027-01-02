@@ -402,7 +402,7 @@ export default function ComputerLayer({
 					aria-selected={tab === k}
 					data-tab={k}
 					onClick={() => setTab(k)}
-					className={`${tabClass(tab === k)} flex-1 justify-center ${tab === k ? "bg-panel shadow-xs" : ""}`}
+					className={`${tabClass(tab === k)} flex-1 justify-center ${tab === k ? "bg-[var(--segment-on)] shadow-xs" : ""}`}
 				>
 					<Icon name={TAB_ICON[k]} size={13} aria-hidden />
 					{t(`assistantComputer.tabs.${k}`)}

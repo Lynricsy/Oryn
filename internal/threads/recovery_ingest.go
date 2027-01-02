@@ -1,0 +1,79 @@
+package threads
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/Lynricsy/Oryn/internal/store/db"
+)
+
+// ingestRecovery 与主文件的游标、叶子一起提交。普通消息开启新活动；自动接续中的退叶、
+// 工具调用和顾问回音都不是结束。不能因为重试后的失败换了消息 ID 而重新获得整份等待预算。
+func ingestRecovery(ctx context.Context, q *db.Queries, t *thread, file string, last *ParsedEntry, jumped, input, answered bool, now int64, groupStopped *[]string) (*db.RegisterThreadRecoveryParams, error) {
+	old, err := q.GetThreadRecovery(ctx, t.id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	resuming := old.SentAt != nil && old.Phase == "resuming" && old.File == file && !input
+	if jumped && !resuming && last == nil {
+		return nil, q.ForgetThreadRecovery(ctx, t.id)
+	}
+	if jumped && resuming {
+		// 自动 retry 先移走失败边界。手动切换在 switchLeafLocked 撤销；这里不猜成功，更不能补发。
+		if err := q.MarkRecoveryActivity(ctx, t.id); err != nil {
+			return nil, err
+		}
+	}
+	if last == nil {
+		return nil, nil
+	}
+	if resuming && answered && old.Progress != "answered" {
+		if err := q.MarkRecoveryAnswered(ctx, t.id); err != nil {
+			return nil, err
+		}
+	}
+	if !last.failedAssistant {
+		if resuming && last.Assistant {
+			var msg struct{ Message struct{ StopReason string } }
+			if json.Unmarshal(last.Payload, &msg) == nil && msg.Message.StopReason == "toolUse" && t.state != StateAwaitingInput {
+				return nil, nil
+			}
+		}
+		if old.ID != "" {
+			return nil, q.ForgetThreadRecovery(ctx, t.id)
+		}
+		return nil, nil
+	}
+	p := recoveryFailureParams(t, file, last, now)
+	if p == nil {
+		return nil, q.ForgetThreadRecovery(ctx, t.id)
+	}
+	// 一次自动接续内部可以连续退避多次，新的失败消息不能重置尚在核实的预算。
+	if !input && old.File == file && old.Phase == "checking" && old.Attempt > 0 && p.Phase == "checking" {
+		p.Attempt, p.Since, p.Serial = old.Attempt, old.Since, old.Serial
+	}
+	if resuming && p.Phase == "checking" && (now-*old.SentAt < (30*time.Minute).Milliseconds() || old.Progress != "answered" && !answered) {
+		p.Attempt, p.Since, p.Serial = old.Attempt, old.Since, true
+		if err := q.SlowRecoveryGroup(ctx, db.SlowRecoveryGroupParams{Provider: old.Provider, WindowScope: old.WindowScope}); err != nil {
+			return nil, err
+		}
+		if p.Attempt >= recoveryLimit {
+			p.Phase, p.Reason, p.DueAt = "stopped", "attempt_limit", nil
+			*groupStopped, err = q.StopRecoveryGroup(ctx, db.StopRecoveryGroupParams{Provider: old.Provider, WindowScope: old.WindowScope, Now: now})
+			if err != nil {
+				return nil, err
+			}
+		}
+		if now-p.Since >= recoveryHorizon.Milliseconds() {
+			p.Phase, p.Reason, p.DueAt = "stopped", "timeout", nil
+		}
+	}
+	n, err := q.RegisterThreadRecovery(ctx, *p)
+	if err != nil || n == 0 || p.Phase != "checking" {
+		return nil, err
+	}
+	return p, nil
+}

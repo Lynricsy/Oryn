@@ -1049,7 +1049,7 @@ function ScheduleForm({
 							type="button"
 							role="radio"
 							aria-checked={s.kind === k}
-							className={`${tabClass(s.kind === k)} ${s.kind === k ? "bg-panel shadow-xs" : ""}`}
+							className={`${tabClass(s.kind === k)} ${s.kind === k ? "bg-[var(--segment-on)] shadow-xs" : ""}`}
 							onClick={() => set("kind", k)}
 						>
 							{t(`schedule.kind.${k}`)}
@@ -1229,7 +1229,7 @@ function ScheduleForm({
 												type="button"
 												role="radio"
 												aria-checked={s.gateWhere === w}
-												className={`${tabClass(s.gateWhere === w)} ${s.gateWhere === w ? "bg-panel shadow-xs" : ""}`}
+												className={`${tabClass(s.gateWhere === w)} ${s.gateWhere === w ? "bg-[var(--segment-on)] shadow-xs" : ""}`}
 												onClick={() => set("gateWhere", w)}
 											>
 												{t(`schedule.gate.where.${w}`)}
