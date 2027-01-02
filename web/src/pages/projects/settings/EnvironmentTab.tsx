@@ -1,130 +1,250 @@
 /**
- * 项目设置「环境」（M24）：默认环境与脚本表单、最近一次 setup 的结果（环境配置卡）、快照与预热、外部触发线程可用的
- * 凭据（M38）。
+ * 项目设置「环境」：「现在」卡（上次初始化、快照、预热）、新线程用的环境与脚本（改了才出现保存条）、
+ * 外部触发的线程能用的凭据（M38）。
  */
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
 import type { Project } from "../../../api/client";
-import { useOrbs } from "../../../api/queries";
-import { Badge, Card, Stat } from "../../../components/ui/data";
-import { Icon } from "../../../components/ui/icons";
 import {
-	EmptyLine,
-	QueryState,
-	type ReadQuery,
-	Skeleton,
-} from "../../../components/ui/QueryState";
-import { formatDuration, formatRelative } from "../../../lib/format";
-import { AccelCard } from "../ProjectAccel";
-import { ProjectEditor, RepoScriptText } from "../ProjectEditor";
-import { latestSetupOrb, type SetupOrb } from "../project-orbs";
+	useBrowserProfiles,
+	useOrbs,
+	useProviders,
+} from "../../../api/queries";
+import { SettingRow } from "../../../components/settings/SettingRow";
+import { Badge, Card } from "../../../components/ui/data";
+import { typeHasDocker } from "../../../components/ui/OrbBadges";
+import {
+	IconButton,
+	Select,
+	TextArea,
+	Toggle,
+} from "../../../components/ui/primitives";
+import { LoadError } from "../../../components/ui/QueryState";
+import { Segmented } from "../../../components/ui/Segmented";
+import type { ProjectForm, SetField } from "../project-form";
+import { latestSetupOrb } from "../project-orbs";
+import { EnvNowCard } from "./EnvNowCard";
+import { KeepUnpushedRow } from "./KeepUnpushedRow";
+import { ProjectSectionForm, useProjectForm } from "./ProjectSectionForm";
 import { UntrustedCredentialsCard } from "./UntrustedCredentialsCard";
 
-/** 最近一次 setup：结果、耗时、触发方式、完成时间、错误、仓库内脚本与所在线程。 */
-function EnvironmentCard({
-	query,
-	orb,
-}: {
-	/** `orb` 从它来：没读到时不能说「没有记录」 */
-	query: ReadQuery<unknown>;
-	orb: SetupOrb | undefined;
-}): ReactNode {
+/** 每个项目至多预热的 orb 数（服务端同样校验，越界 400）。 */
+const MAX_WARM_ORBS = 3;
+
+const SCRIPTS = ["setupScript", "resumeScript"] as const;
+type Script = (typeof SCRIPTS)[number];
+
+interface FieldProps {
+	f: ProjectForm;
+	set: SetField;
+}
+
+/** 在哪跑（节点与它的规格）、浏览器 Profile。 */
+function WhereRows({ f, set }: FieldProps): ReactNode {
 	const { t } = useTranslation();
-	const run = orb?.lastSetup;
-	const thread = orb?.threadIds[0];
+	const providers = useProviders();
+	const profiles = useBrowserProfiles();
+	const list = providers.data?.providers ?? [];
+	const provider = list.find((p) => p.name === f.defaultProvider);
 	return (
-		<Card title={t("projectsPage.environment")} icon="wrench">
-			<QueryState
-				query={query}
-				skeleton={<Skeleton variant="text" count={2} />}
-				isEmpty={() => !run}
-				empty={
-					<EmptyLine testId="project-env-empty">
-						{t("projectsPage.noSetupRun")}
-					</EmptyLine>
-				}
+		<>
+			<SettingRow title={t("projectSettings.fields.where")} stack>
+				<Select
+					className="min-w-0 flex-1 sm:w-36 sm:flex-none"
+					aria-label={t("projectSettings.fields.provider")}
+					value={f.defaultProvider ?? ""}
+					onChange={(v) => {
+						set("defaultProvider", v || undefined);
+						// 新 provider 没有当前规格时回到继承，免得存下「B + 只有 A 才有的规格」
+						const next = list.find((p) => p.name === v);
+						if (
+							f.defaultOrbType &&
+							!next?.orbTypes.some((ot) => ot.name === f.defaultOrbType)
+						)
+							set("defaultOrbType", undefined);
+					}}
+					options={[
+						{ value: "", label: t("projectSettings.fields.followGlobal") },
+						...list.map((p) => ({ value: p.name, label: p.name })),
+					]}
+				/>
+				<Select
+					className="min-w-0 flex-1 sm:w-36 sm:flex-none"
+					aria-label={t("projectSettings.fields.orbType")}
+					value={f.defaultOrbType ?? ""}
+					onChange={(v) => set("defaultOrbType", v || undefined)}
+					options={[
+						{ value: "", label: t("projectSettings.fields.defaultType") },
+						...(provider?.orbTypes ?? []).map((ot) => ({
+							value: ot.name,
+							label: ot.name,
+							hint: typeHasDocker(ot) ? t("accel.docker") : undefined,
+						})),
+					]}
+				/>
+			</SettingRow>
+			<SettingRow
+				title={t("projectSettings.fields.profile")}
+				tip={t("projectSettings.fields.profileTip")}
 			>
-				{() =>
-					run && (
-						<div
-							data-testid="project-env"
-							className="flex flex-col gap-2 text-muted text-xs"
-						>
-							<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-								{run.ok ? (
-									<Badge
-										tone={run.setupRan ? "ok" : "neutral"}
-										icon="checkCircle"
-									>
-										{t(run.setupRan ? "env.ok" : "env.skipped")}
-									</Badge>
-								) : (
-									<Badge tone="err" icon="xCircle">
-										{t("env.failed")}
-									</Badge>
-								)}
-								<Stat icon="timer" label={t("stat.duration")}>
-									{formatDuration(run.durationMs)}
-								</Stat>
-								<span className="inline-flex items-center gap-1">
-									<Icon
-										name={run.trigger === "manual" ? "user" : "bolt"}
-										size={12}
-										aria-hidden
-									/>
-									{t(`env.trigger.${run.trigger}`)}
-								</span>
-								<span className="inline-flex items-center gap-1 tabular-nums">
-									<Icon name="clock" size={12} aria-hidden />
-									{formatRelative(run.finishedAt)}
-								</span>
-							</div>
-							{run.error && <p className="break-words text-err">{run.error}</p>}
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<span>
-									<RepoScriptText run={run} />
-								</span>
-								{thread && (
-									<Link
-										to={`/t/${thread}`}
-										className="inline-flex items-center gap-1 text-accent-ink underline"
-									>
-										{t("projectsPage.openThread")}
-									</Link>
-								)}
-							</div>
-						</div>
-					)
-				}
-			</QueryState>
-		</Card>
+				<Select
+					className="w-36"
+					aria-label={t("projectSettings.fields.profile")}
+					value={f.defaultBrowserProfileId ?? ""}
+					onChange={(v) => set("defaultBrowserProfileId", v || undefined)}
+					options={[
+						{ value: "", label: t("projectSettings.fields.profileNone") },
+						...(profiles.data?.profiles ?? []).map((p) => ({
+							value: p.id,
+							label: p.name,
+						})),
+					]}
+				/>
+			</SettingRow>
+			<LoadError query={providers} />
+			<LoadError query={profiles} />
+		</>
+	);
+}
+
+/** 从快照启动、预热几台、浅克隆。 */
+function StartRows({ f, set }: FieldProps): ReactNode {
+	const { t } = useTranslation();
+	const warm = Math.min(MAX_WARM_ORBS, Math.max(0, f.warmOrbs ?? 0));
+	return (
+		<>
+			<SettingRow
+				title={t("projectSettings.fields.fromSnapshot")}
+				tip={t("projectSettings.fields.fromSnapshotTip")}
+			>
+				<Toggle
+					hideLabel
+					checked={f.snapshots ?? true}
+					onChange={(v) => set("snapshots", v)}
+					label={t("projectSettings.fields.fromSnapshot")}
+				/>
+			</SettingRow>
+			<SettingRow
+				title={t("projectSettings.fields.warm")}
+				tip={t("projectSettings.fields.warmTip")}
+				note={t("projectSettings.fields.warmNote")}
+			>
+				<div className="-mr-1.5 inline-flex items-center gap-1">
+					<IconButton
+						icon="minus"
+						box="sm"
+						label={t("projectSettings.fields.warmDec")}
+						disabled={warm <= 0}
+						onClick={() => set("warmOrbs", warm - 1)}
+					/>
+					<output
+						data-testid="warm-orbs-value"
+						aria-live="polite"
+						className="w-6 text-center font-semibold text-sm tabular-nums"
+					>
+						{warm}
+					</output>
+					<IconButton
+						icon="plus"
+						box="sm"
+						label={t("projectSettings.fields.warmInc")}
+						disabled={warm >= MAX_WARM_ORBS}
+						onClick={() => set("warmOrbs", warm + 1)}
+					/>
+				</div>
+			</SettingRow>
+			<SettingRow
+				title={t("projects.shallowClone")}
+				tip={t("projectSettings.fields.shallowTip")}
+			>
+				<Toggle
+					hideLabel
+					checked={f.shallowClone}
+					onChange={(v) => set("shallowClone", v)}
+					label={t("projects.shallowClone")}
+				/>
+			</SettingRow>
+		</>
+	);
+}
+
+/** 初始化与唤醒两段脚本：切换时两个编辑框都还在，光标、撤销记录和滚动位置不丢。 */
+function ScriptFields({
+	f,
+	set,
+	inRepo,
+}: FieldProps & { inRepo: boolean }): ReactNode {
+	const { t } = useTranslation();
+	const [shown, setShown] = useState<Script>("setupScript");
+	return (
+		<div className="flex flex-col gap-2 border-border border-t pt-2.5">
+			<div className="flex min-h-8 flex-wrap items-center gap-2">
+				<span className="flex-1 font-medium text-sm">
+					{t("projectSettings.fields.scripts")}
+				</span>
+				{inRepo && (
+					<Badge icon="folder" title=".oryn/">
+						{t("projectSettings.fields.repoScript")}
+					</Badge>
+				)}
+				<Segmented
+					label={t("projectSettings.fields.scripts")}
+					attr="data-script"
+					value={shown}
+					options={SCRIPTS}
+					onChange={setShown}
+					text={(s) =>
+						t(s === "setupScript" ? "envNow.setup" : "envNow.resume")
+					}
+				/>
+			</div>
+			{SCRIPTS.map((s) => (
+				<TextArea
+					key={s}
+					hidden={s !== shown}
+					rows={6}
+					spellCheck={false}
+					autoCapitalize="off"
+					autoCorrect="off"
+					aria-label={t(`projects.${s}`)}
+					placeholder={t(`projectSettings.fields.${s}Hint`)}
+					value={f[s] ?? ""}
+					onChange={(e) => set(s, e.target.value || undefined)}
+				/>
+			))}
+		</div>
 	);
 }
 
 export function EnvironmentTab({ project }: { project: Project }): ReactNode {
 	const { t } = useTranslation();
 	const orbList = useOrbs();
-	const orbs = orbList.data?.orbs ?? [];
-	const setupOrb = latestSetupOrb(
-		orbs.filter((o) => o.projectId === project.id),
+	const setup = latestSetupOrb(
+		(orbList.data?.orbs ?? []).filter((o) => o.projectId === project.id),
 	);
-	// 取消编辑 = 换 key 让表单还原为服务端值
-	const [rev, setRev] = useState(0);
+	const form = useProjectForm(project);
+	const { value: f, set } = form;
 	return (
 		<>
-			<Card title={t("projectSettings.envForm")} icon="settings">
-				<ProjectEditor
-					key={rev}
-					section="environment"
-					project={project}
-					lastSetup={setupOrb?.lastSetup}
-					onSaved={() => undefined}
-					onCancel={() => setRev((r) => r + 1)}
-				/>
+			<EnvNowCard project={project} setup={setup} />
+			<Card title={t("projectSettings.newThreads")} icon="settings">
+				<ProjectSectionForm section="environment" project={project} form={form}>
+					<div className="flex flex-col">
+						<WhereRows f={f} set={set} />
+						<StartRows f={f} set={set} />
+						<KeepUnpushedRow
+							projectId={project.id}
+							checked={f.keepUnpushed ?? true}
+							onChange={(v) => set("keepUnpushed", v)}
+						/>
+						<ScriptFields
+							f={f}
+							set={set}
+							inRepo={!!setup?.lastSetup.hasRepoScript}
+						/>
+					</div>
+				</ProjectSectionForm>
 			</Card>
-			<EnvironmentCard query={orbList} orb={setupOrb} />
-			<AccelCard project={project} />
 			<UntrustedCredentialsCard project={project} />
 		</>
 	);

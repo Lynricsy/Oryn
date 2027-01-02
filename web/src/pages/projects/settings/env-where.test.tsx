@@ -1,15 +1,15 @@
 /**
- * 项目表单「环境」分组：换默认 provider 时，草稿里新 provider 没有的旧规格要一并清掉（回到继承），
+ * 项目设置「环境」的「在哪跑」：换默认 provider 时，草稿里新 provider 没有的旧规格要一并清掉（回到继承），
  * 否则 PATCH 会把「B + 只有 A 才有的规格」存下来，项目内不指定规格的新建 orb 全部报 invalid orb type。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Project } from "../../api/client";
-import { projects, providers } from "../../mock/fixtures";
-import { MockServer } from "../../mock/server";
-import { ProjectEditor } from "./ProjectEditor";
+import type { Project } from "../../../api/client";
+import { projects, providers } from "../../../mock/fixtures";
+import { MockServer } from "../../../mock/server";
+import { EnvironmentTab } from "./EnvironmentTab";
 
 const PRJ = {
 	...projects[0],
@@ -76,27 +76,22 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** 打开「环境」分组，依次把默认 provider 换成 `picks`，保存后返回 PATCH 里的默认 provider 与规格。 */
+/** 打开「环境」，依次把默认 provider 换成 `picks`，保存后返回 PATCH 里的默认 provider 与规格。 */
 async function switchAndSave(...picks: string[]) {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	render(
 		<QueryClientProvider client={qc}>
 			<MemoryRouter>
-				<ProjectEditor
-					section="environment"
-					project={PRJ}
-					onSaved={() => undefined}
-					onCancel={() => undefined}
-				/>
+				<EnvironmentTab project={PRJ} />
 			</MemoryRouter>
 		</QueryClientProvider>,
 	);
-	const prov = await screen.findByRole("combobox", { name: /默认节点/ });
+	const prov = await screen.findByRole("combobox", { name: "节点" });
 	// 等 provider 列表到达：规格下拉显示出当前规格
 	await waitFor(() =>
-		expect(
-			screen.getByRole("combobox", { name: /默认 orb 类型/ }),
-		).toHaveTextContent("shared"),
+		expect(screen.getByRole("combobox", { name: "规格" })).toHaveTextContent(
+			"shared",
+		),
 	);
 	for (const name of picks) {
 		fireEvent.click(prov);
