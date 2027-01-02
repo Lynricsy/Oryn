@@ -127,6 +127,17 @@ test("侧栏收着：出一张小卡，几秒后自己收走，再打开侧栏�
 	if (await collapse.isVisible()) await collapse.click();
 	await updated(page, "/assets/index-new.js", true);
 	await expect(card(page)).toBeVisible();
+	// 不盖页头那排按钮
+	const under = await card(page).evaluate((el) => {
+		const top = el.getBoundingClientRect().top;
+		const head = [
+			...document.querySelectorAll("main header button, main header a"),
+		]
+			.map((b) => b.getBoundingClientRect())
+			.filter((b) => b.width > 0 && b.top < 60);
+		return head.length > 0 && head.every((b) => b.bottom <= top);
+	});
+	expect(under).toBe(true);
 	await expect(card(page)).toHaveCount(0, { timeout: 12_000 });
 	await page.locator("main [data-sidebar-toggle]").first().click();
 	await expect(row(page)).toBeInViewport();
